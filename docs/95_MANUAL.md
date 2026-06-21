@@ -1,0 +1,366 @@
+# 95. 운영·테스트 매뉴얼 (Runbook)
+
+> Arachne를 **설치 → 테스트 → 빌드 → 기동 → 한 사이클 검증**까지 실행하는 실무 매뉴얼.
+> 모든 명령은 이 디렉터리(`ArachneControl/`) 기준. 툴체인은 **uv 전용**(OS 무관, 재현성).
+> 여기 적힌 명령은 실서버·실 네이트로 동작 확인된 것들이다(VERSION 1.0.0).
+
+---
+
+## ⚡ 가장 쉬운 시작 — WebUI
+
+3줄이면 끝. 서버 띄우고 브라우저로 `/ui` 열면 클릭만으로 다 된다.
+
+```bash
+uv sync
+DB_URL="sqlite:////tmp/arachne.db" uv run uvicorn arachne.main:app --app-dir src --port 8000
+# 브라우저에서 http://127.0.0.1:8000/ui 접속
+```
+
+**WebUI(`/ui`) 탭 — 코드·curl 불필요:**
+1. **현황** — 운영 북마크릿·등록 사이트·수집 데이터·처리/오류 + 사용 흐름.
+2. **북마크릿** — 생성(op_id + 초록 북마크릿 → 북마크 바 드래그) + 운영중 목록.
+3. **교정** — 라이브 제어 콘솔(액션 타임라인 → 추출 레시피). ← 실수집 핵심(아래 전용 절).
+4. **사이트** — 호스트+셀렉터+필드 등록/수정/삭제(레시피 없이 단순 collect 발행용).
+5. **데이터** — 수집 데이터 op_id 필터 조회.
+6. **로그** — 서버 인메모리 로그.
+
+> 기본 흐름: ② 북마크릿 생성→북마크바 등록 → 대상 페이지에서 클릭 → ③ 교정에서 액션·추출
+> 레시피 작성·저장 → 이후 자동 수집 → ⑤ 데이터 확인. **북마크릿은 한 번만 등록하면 영구 사용.**
+> ※ **실 공개 사이트는 공개 URL(터널)이 필수** — 아래 "실 공개 사이트 사용" 절.
+
+아래는 자동화/CI·세부 운영을 위한 상세 매뉴얼이다.
+
+---
+
+## 🌐 실 공개 사이트 사용 — 공개 URL 필수 (★ 실측 결론)
+
+`m.news.nate.com` 같은 **공개 https 사이트**에 붙이려면 **서버가 공개 URL이어야 한다.**
+**localhost는 https여도 안 됨** — 브라우저의 **Private Network Access**가 *공개 페이지 →
+사설/로컬(127.0.0.1)* 리소스 로드를 차단하기 때문(CSP·self-signed 문제가 아니다).
+실측: self-signed https-localhost로도 차단, **cloudflared 공개 URL로 바꾸니 실 네이트 수집 성공**.
+
+**방법 A — 서버 내장 터널(권장, 한 줄):** `ENABLE_TUNNEL=1`이면 서버가 기동 시 cloudflared
+quick tunnel을 백그라운드로 띄우고 공개 URL을 `/status.base_url`·기동 로그·WebUI에 노출한다.
+
+```bash
+ENABLE_TUNNEL=1 DB_URL="sqlite:////tmp/arachne.db" ARACHNE_PORT=8000 \
+  uv run uvicorn arachne.main:app --app-dir src --port 8000
+#   → 로그에 "🌐 공개 URL: https://<랜덤>.trycloudflare.com" + WebUI 접속 URL 출력
+#   → 확인: curl -s http://127.0.0.1:8000/status | grep base_url
+```
+
+**방법 B — 외부 cloudflared(수동, plain http 서버):**
+
+```bash
+# 1) 서버는 plain http(터널이 https 종단). 프록시 헤더 신뢰로 base_url 보정.
+DB_URL="sqlite:////tmp/arachne.db" \
+  uv run uvicorn arachne.main:app --app-dir src --port 8000 --forwarded-allow-ips="*"
+# 2) (다른 셸) cloudflared 무계정 quick tunnel → 공개 https URL
+cloudflared tunnel --url http://localhost:8000   # → https://<랜덤>.trycloudflare.com
+```
+
+> ⚙️ **터널 토글:** 기본은 **OFF(로컬 전용)**. `ENABLE_TUNNEL=1`로 임시 공개 HTTPS opt-in,
+> `DISABLE_TUNNEL=1`은 kill-switch(우선). `PUBLIC_URL=https://…`는 정적 도메인(최우선).
+> ⚠️ **quick tunnel은 임시(테스트·HTTPS 구성)용** — 재시작마다 URL 변경. **정상 서비스**는
+> 고정 HTTPS 인증서 + 인바운드(`PUBLIC_URL` 또는 리버스 프록시/로드밸런서)가 있어야 한다.
+
+1. 브라우저로 **공개 URL `/ui`** 접속(`https://<랜덤>.trycloudflare.com/ui`).
+2. 북마크릿 생성(이제 공개 URL 로더를 부름) → 북마크 바에 등록.
+3. 대상 공개 https 페이지에서 북마크릿 클릭 → 🟢 연결 → 교정.
+
+> ⚠️ 터널은 서버를 **공개 노출**한다. 테스트 끝나면 cloudflared **Ctrl+C**로 종료.
+> 자동화 검증: `uv run pytest -m live`(서버+터널+실 네이트 전자동, `test_live_tunnel_nate.py`).
+
+### 🔐 외부 노출 시 인증 (ADMIN_TOKEN) — 기본 ON(secure-by-default)
+
+관리 인증은 **기본 켜져 있다(Jupyter식).** `ADMIN_TOKEN`을 설정하지 않아도, 기동 시
+**랜덤 토큰이 자동 생성**되어 **콘솔(stdout)에 접속 URL과 함께 1회 출력**된다
+(`src/arachne/api/deps.py`·`main.py`). 무인증으로 열려 있던 과거 fail-open은 폐기됐다.
+
+```
+🔑 Arachne WebUI:  https://<랜덤>.trycloudflare.com/ui?token=<생성된 토큰>
+   (토큰 고정: ADMIN_TOKEN env. 무인증: ARACHNE_DISABLE_AUTH=1)
+```
+
+기동 로그 그 줄의 URL을 한 번 클릭하면 WebUI가 토큰을 localStorage에 영속한다(이후 자동 인증).
+
+**토큰 결정 우선순위(`effective_admin_token()`):**
+1. `ADMIN_TOKEN` env 설정 → 그 값(재시작 간 안정. 운영 권장). **DISABLE_AUTH보다 우선.**
+2. 미설정 → 기동 시 자동 생성(`secrets.token_urlsafe(24)`, 재시작마다 갱신).
+3. `ARACHNE_DISABLE_AUTH=1` → **무인증**(신뢰된 로컬 전용. 기동 시 경고 로그). 외부 노출 금지.
+
+```bash
+# 재시작 간 안정 토큰을 쓰려면 명시 지정(이 값을 컨트롤러만 안다)
+ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
+  uv run uvicorn arachne.main:app --app-dir src --port 8000 --forwarded-allow-ips="*"
+```
+
+> 🔒 토큰은 **콘솔에만** 찍힌다 — 인메모리 로그(`/admin/logs`)·감사 로그로 새지 않는다
+> (회수 방지). 토큰 비교는 timing-safe(`secrets.compare_digest`).
+
+**토큰을 두는 곳 = 명령을 내리는 "컨트롤러"쪽, 1회만.** 매 요청 입력이 아니다.
+
+| 자격 | 정체 | 운반 위치 | 입력 빈도 |
+| :--- | :--- | :--- | :--- |
+| `op_id` | 세션 식별("누구냐") | **북마크릿에 자동 내장**(`loader.v2.js?op=`) | 0회(op 1번 발급 시 박힘) |
+| `ADMIN_TOKEN` | 제어 권한("내릴 수 있냐") | **컨트롤러** — WebUI는 `?token=`/`X-Admin-Token`, MCP/에이전트는 env | 0~1회 |
+
+> ⛔ **ADMIN_TOKEN을 북마크릿/로더에 넣지 마라.** 북마크릿은 **타겟 사이트 페이지
+> 컨텍스트**에서 실행되므로 토큰이 그 사이트에 노출된다 → 토큰 의미 상실. `op_id`도 로더
+> `src` URL에 보이므로(타겟이 op_id를 봄) **제어는 op_id 비밀성이 아니라 ADMIN_TOKEN으로
+> 막아야** 한다 — 그래서 토큰은 브라우저 밖에 있어야 한다.
+>
+> 데이터 평면(브라우저가 쓰는 `/agent/poll.js`·`/api/v1/*.json`·`PUT /collect`)은 무인증이라
+> 토큰이 필요 없다 — 토큰이 필요한 건 명령을 **발행**하는 쪽뿐이다.
+
+**터널 공개 노출 체크리스트:** ① `ADMIN_TOKEN`을 **명시 지정**(자동 생성 토큰은 재시작마다
+바뀌므로 운영은 고정 토큰 권장) → ② `ALLOW_ORIGINS`를 `*` 대신 실제 출처로 제한 →
+③ `ARACHNE_DISABLE_AUTH`를 **켜지 말 것** → ④ 테스트 종료 시 cloudflared **Ctrl+C**로 터널 닫기.
+
+### 슬라이딩 리스트(캐러셀)·여러 페이지 추출 팁
+- **먼저 `extract` 한 번을 시도**: 대부분의 리스트는 항목이 **이미 DOM에 다 있어**
+  (가로 스크롤이라도) 한 번에 전부 잡힌다. (m.news.nate.com 실측 47개 링크 DOM 상존)
+- 일부가 **지연 로딩**될 때만 `swipe` 단계 추가: `swipe`(selector=캐러셀, times=N) → `extract`.
+
+> 참고: `scripts/gen_cert.py`(self-signed https)는 *로컬 직접 테스트*용으로만 남겨둠 —
+> 공개 사이트엔 PNA 때문에 무효.
+
+## 🛠 교정 콘솔 — 액션 레시피 (실수집의 핵심)
+
+`/ui` → **교정** 탭(북마크릿 행의 "교정"). 변형 액션 시퀀스 → 추출 레시피를 만든다.
+1. 대상 페이지에서 북마크릿 클릭 → **🟢 연결됨**(어드민 교정창 떠 있는 동안만 폴링).
+2. **액션 타임라인**에 단계 추가 — `click`·`scroll`·`hover`·`wait`·`drag`·`swipe`(변형) → `extract`(목록).
+   - 셀렉터는 **셀렉터 픽**(페이지 요소 클릭 → 패턴 자동) 또는 직접 입력.
+3. 단계마다 **[테스트]** → 그 액션만 실행, **행위 검증**(요소 수·DOM 변화 등) 표시.
+4. **[전체 재생]** → 변형 시퀀스 끝까지 → **추출 목록 미리보기**.
+5. **[레시피 저장]**(이름+호스트) → `site_id`에 귀속, **사이트당 여러 개**.
+
+보안 경계: 교정 액션은 **화이트리스트만**(`click/drag/scroll/hover/wait/swipe/extract`),
+`script`(eval) 금지. MCP `run_recipe`도 발행 시점에 각 step을 이 화이트리스트로 **재검증**한다.
+
+---
+
+## 🔒 보안 동작 요약 (운영 전 숙지)
+
+이번 하드닝으로 바뀐/강화된 동작. 외부 노출·OSS 사용 전 반드시 이해할 것.
+
+| 항목 | 동작 | 운영 메모 |
+|---|---|---|
+| **관리 인증** | 기본 ON(자동 토큰, 콘솔 출력). fail-open 폐기 | 위 §🔐. 고정 토큰=`ADMIN_TOKEN` |
+| **토큰 노출** | 콘솔에만 출력, `/admin/logs` 미노출, timing-safe 비교 | 로그 파일 캡처로도 회수 불가 |
+| **`script` 커맨드(클라 eval)** | **기본 차단.** 로더 src에 `?allowScript=1` 명시 시에만 실행 | 아래 ⚠️ |
+| **`beacon` 커맨드** | 송출 대상(`to`)을 **서버 오리진으로 제한**(임의 외부 exfil 차단) | 타 도메인 비콘은 드롭+경고 |
+| **`/agent/loader.js?op=`** | `op`를 화이트리스트 정규화(`op_<hex>`) — 반사형 JS 인젝션 차단 | 비정상 op는 `unknown` 폴백 |
+| **기동 자동 복구** | 재시작 시 `received`에 멈춘 수집을 자동으로 `stored` 전이(무손실) | 수동 `/admin/reprocess`도 유지 |
+| **큐 포화** | 드롭 시 `/status.queue_dropped` 카운터 증가(관측), 데이터는 `received` 보존 | 0 초과면 워커 적체 신호 |
+| **MCP 가드** | host allowlist(기본 거부)·동시성 상한·rate·TTL + 좀비 슬롯 자동 청소 | `domain/mcp_policy.py` 상수 |
+
+> ⚠️ **`script` 커맨드 opt-in:** 컨트롤 서버 응답을 클라가 `new Function`으로 실행하는
+> escape-hatch는 신뢰 경계 전체를 서버로 끌어올린다(RCE 표면). 그래서 **기본 비활성**이며,
+> 정말 필요할 때만 운영자가 북마크릿/로더 `src`에 `&allowScript=1`을 직접 붙여 opt-in 한다.
+> 미허용 상태에서 `script` 커맨드가 오면 클라는 `console.warn` 후 무시한다.
+
+---
+
+## 0. 사전 준비 (1회)
+
+```bash
+# 1) uv 설치 (없으면)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# Windows: powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+
+# 2) 의존성 설치 (pyproject.toml + uv.lock 단일 진실원)
+uv sync
+
+# 3) E2E용 헤드리스 브라우저 (최초 1회)
+uv run playwright install chromium
+```
+
+- 시스템 `python`/`pip`/`pytest` 직접 호출 금지(버전 드리프트). 항상 `uv run …`.
+- v2 클라이언트 빌드용 `bun`은 dev/CI 스텝에만 필요(서버 런타임은 Node 무의존).
+
+---
+
+## 1. 완료 게이트 — "done의 정의"
+
+**완료 판정은 오직 이 한 줄의 exit 0 으로만 한다.**
+
+```bash
+uv run python scripts/verify.py
+```
+
+게이트가 검사하는 것(`scripts/units.json` + AST 사실검사):
+- `units` 의 모듈 파일 존재(스킵 금지) · `golden_tests` GT-id 라벨 추적성 · GT 매핑 깊이
+- `pytest` exit 0 · `ruff check` exit 0 · `mypy` exit 0 · `bun test`(JS 단위) exit 0
+- assert 밀도 ≥ `min_assert_count` · 약한-단언 린트(GT 테스트가 강단언 보유)
+- **보안 사실검사**(AST): 엔드포인트 인증 가드 · 인증 secure-by-default · HMAC 死코드 부재 ·
+  토큰 클라 비유출 · WebUI 토큰 영속 · MCP allowlist/scriptless/동시성 가드
+- 생성물 신선도(`commands.d.ts`·`loader.v2.js` 빌드 최신)
+
+`✅ VERIFY OK` + exit 0 이면 DoD 충족. 그 전에 VERSION 승격·done 선언 금지.
+
+---
+
+## 2. 테스트 실행
+
+```bash
+uv run pytest -q                                   # 전체(라이브 제외, addopts=-m 'not live')
+uv run pytest tests/unit -q                        # 단위만
+uv run pytest tests/integration -q                 # 통합만
+uv run pytest tests/e2e -q                         # E2E(실브라우저)
+uv run pytest tests/e2e/test_e2e_v2.py -q          # v2 커맨드 런타임 E2E만
+uv run pytest tests/integration/test_siteid_sync.py -q   # site_id·동기화만
+
+# 특정 테스트 하나
+uv run pytest tests/e2e/test_e2e_v2.py::test_e2e_v2_04_full_roundtrip_command_collect_stored -q
+```
+
+### 라이브(실타겟) 테스트 — 게이트에서 제외, 수동 승인 트리거
+```bash
+uv run pytest -m live -q     # 실제 m.news.nate.com 등 외부 타겟. 네트워크 필요.
+```
+- `test_live_tunnel_nate.py`: **서버+cloudflared 터널+실 네이트**를 전자동으로 — 공개 URL을
+  만들어(PNA 우회) 로더 주입→extract→실데이터 검증. 요구: `cloudflared` 설치 + 네트워크.
+  (공개 노출이므로 수동 트리거. 터널 파싱 로직은 `GT-tunnel` 단위테스트로 상시 가림.)
+
+### Golden Test 지도
+| GT | 범위 | 위치 |
+|---|---|---|
+| GT-1·2·3·loss·seed | v1 발행·수신·멱등·무손실·이음새 | `tests/unit`·`tests/integration` |
+| GT-loader·register·correlate | 식별(op_id·client_id) | `tests/integration/test_identity.py` |
+| GT-E2E | v1 실브라우저 한 사이클 | `tests/e2e/test_e2e_cycle.py` |
+| GT-cors | CORS 가드(credentials=False) | `tests/integration/test_cors.py` |
+| GT-cmd·dts | v2 커맨드 계약 + 타입 codegen | `tests/unit/test_commands.py` |
+| GT-interp·build | v2 인터프리터 빌드 산출물 | `tests/unit/test_client_build.py` |
+| GT-E2E-v2 | v2 서버제어 한 사이클(실브라우저) | `tests/e2e/test_e2e_v2.py` |
+| GT-siteid·sync | site_id 인덱스 + 동기화 | `tests/integration/test_siteid_sync.py` |
+
+---
+
+## 3. v2 클라이언트 빌드 (loader.v2.js)
+
+`loader.ts`(인터프리터)를 수정했을 때만 재빌드. **산출물 `loader.v2.js`는 체크인**한다.
+
+```bash
+bash scripts/build_client.sh
+```
+순서: `gen_dts.py`(순수 파이썬 → `commands.d.ts`) → `ts/`에 복사 → `bun build` ES2017 → `src/arachne/client/loader.v2.js`.
+**v1 `loader.js`는 절대 덮어쓰지 않는다.**
+
+### 타입 교차검증(선택, dev/CI)
+```bash
+cd src/arachne/client/ts
+bunx -p typescript@5 tsc --noEmit --strict --target ES2017 --lib DOM,ES2017 --moduleResolution node loader.ts
+rm -rf node_modules bun.lock     # 임시 산출물 정리
+```
+Pydantic 커맨드를 바꾸면 `commands.d.ts` 가 달라지고, 인터프리터가 drift 시 **tsc 컴파일 실패로 적발**된다.
+
+---
+
+## 4. 서버 기동
+
+`.env` 또는 환경변수로 설정(`docs/specs/05_config.md`). 핵심: `DB_URL`·`TARGETS`·`ALLOW_ORIGINS`.
+
+```bash
+export DB_URL="sqlite:////tmp/arachne.db"
+export ALLOW_ORIGINS='["*"]'
+# TARGETS: 화이트리스트 + v2 collect 발행 설정. collect.selector/fields 가 커맨드로 발행됨.
+export TARGETS='{"example.com": {"version":1,"script":"return {}","actions":[],
+  "collect":{"selector":"h1","fields":["text"]}}}'
+
+uv run uvicorn arachne.main:app --app-dir src --host 127.0.0.1 --port 8137 --log-level info
+```
+- `/health` 200, lifespan이 DB 초기화 → **기동 자동 복구**(`received` 정체분 → `stored`) →
+  백그라운드 워커 기동 순으로 수행.
+- 기동 시 콘솔에 `🔑 Arachne WebUI: …/ui?token=<토큰>` 배너 출력(자동 인증 진입점).
+- 종료는 **해당 PID만** kill(다른 프로세스 오인 종료 금지).
+
+---
+
+## 5. 한 사이클 라이브 스모크 (curl)
+
+서버가 `127.0.0.1:8137`에 떠 있다고 가정. v2 전체 흐름을 셸에서 검증한다.
+
+> 인증이 기본 ON이므로 **관리 호출(`/agent/operators` 등)엔 토큰이 필요**하다. 로컬 스모크는
+> 둘 중 하나: ⒜ 기동 시 `ADMIN_TOKEN=smoke-tok …`로 띄우고 아래처럼 헤더 첨부, 또는
+> ⒝ 로컬 전용이면 `ARACHNE_DISABLE_AUTH=1 …`로 띄워 토큰 생략. (데이터 평면은 무인증.)
+
+```bash
+P=8137; B=http://127.0.0.1:$P
+T="${ADMIN_TOKEN:-smoke-tok}"   # 기동 시 ADMIN_TOKEN과 동일하게
+
+# 1) operator 발급(개인 북마크릿 주체 토큰) — 관리 가드라 토큰 첨부
+OP=$(curl -s -X POST $B/agent/operators -H 'Content-Type: application/json' \
+      -H "X-Admin-Token: $T" \
+      -d '{"label":"smoke"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["op_id"])')
+
+# 2) 인터프리터 서빙 — 북마크릿은 이것만 로드(불변). op는 클라가 src에서 파싱(본문 미주입).
+curl -s "$B/agent/loader.v2.js?op=$OP" -w '\nHTTP=%{http_code} %{content_type}\n' | tail -1
+
+# 3) 서버가 검증된 커맨드 시퀀스 발행(_aaq.push). 미등록 타깃은 빈 프로그램(화이트리스트).
+curl -s "$B/agent/commands.js?op=$OP&target=example.com"
+curl -s "$B/agent/commands.js?op=$OP&target=evil.com"     # → 커맨드 없음
+
+# 4) 수집 적재(무손실: 202 후 워커가 stored 전이)
+curl -s -X PUT $B/api/v1/collect -H 'Content-Type: application/json' -d "{
+  \"task_id\":\"t_smoke_1\",\"stage\":\"script\",\"target\":\"example.com\",
+  \"collected_at\":\"2026-06-04T00:00:00+00:00\",
+  \"payload\":{\"items\":[{\"field\":\"text\",\"value\":\"안녕\"}]},
+  \"client_meta\":{\"url\":\"https://example.com/\",\"ua\":\"smoke\"},
+  \"op_id\":\"$OP\",\"client_id\":\"c_smoke\",\"sig\":null}" -w '\nHTTP=%{http_code}\n'
+
+# 5) 동기화 — CORS-free JSONP date-delta pull(site_id별). cb는 화이트리스트로 새니타이즈.
+curl -s "$B/api/v1/sync.js?op=$OP&cb=myCb"
+
+# 6) 카운터 확인 (관리 API — 인증 ON이면 토큰 필요)
+curl -s $B/status     # → received·stored 증가, queue_dropped, version(=VERSION 파일)
+# 관리 엔드포인트 예: 토큰 헤더 또는 ?token= 첨부
+curl -s $B/agent/operators -H "X-Admin-Token: $T"
+```
+
+**정상 기대치:** loader.v2.js HTTP 200(op 미주입) · commands.js에 `collect` 발행 · evil.com 빈 프로그램 · PUT 202 · sync.js `myCb({... "site_id":"s_…", "delta":[…] …})` · `/status` `stored` 증가·`queue_dropped` 0.
+
+> 참고: `/status`·`/health`·데이터 평면(`/agent/poll.js`·`/api/v1/*.json`·`PUT /collect`)은
+> 무인증. `/agent/operators`·`/agent/targets`·`/admin/*`·`/api/v1/collections` 등 관리면은
+> 토큰 필요(기본 ON). 자동 생성 토큰은 기동 콘솔 배너에서 확인.
+
+---
+
+## 6. 실브라우저로 북마크릿 흉내 (수동)
+
+자동 검증은 `tests/e2e/test_e2e_v2.py`가 한다. 손으로 보고 싶으면:
+
+1. 위 4절로 서버 기동, `TARGETS`에 대상 호스트 + `collect` 설정 등록.
+2. 대상 페이지를 브라우저로 연다.
+3. 주소창/콘솔에서 인터프리터만 주입(북마크릿 동작 모사):
+   ```js
+   var s=document.createElement('script');
+   s.src='http://127.0.0.1:8137/agent/loader.v2.js?op=<발급받은 op>';
+   document.body.appendChild(s);
+   ```
+4. 이후는 **서버가 제어**: 인터프리터가 `commands.js`를 자가 로드 → `collect` 실행 → 결과를
+   `/api/v1/collect.json` 비콘으로 적재. `/status`·DB로 확인.
+
+> 핵심: 북마크릿/주입 코드는 **영원히 그대로**. 수집 로직 변경은 서버의 `loader.v2.js`·`TARGETS`만 바꾸면 모든 클라가 다음 로드 때 반영된다.
+
+---
+
+## 7. 트러블슈팅
+
+| 증상 | 원인·조치 |
+|---|---|
+| `loader.v2.js` 503 | 미빌드. `bash scripts/build_client.sh` 실행(산출물 체크인). |
+| `commands.js`가 빈 프로그램 | 타깃 미등록 또는 `TARGETS[host].collect` 없음. `TARGETS` 확인. |
+| E2E 멈춤/실패 | `uv run playwright install chromium` 했는지, 포트 충돌 여부. |
+| `mypy`/`ruff` 실패 | 게이트가 잡는다. 출력의 파일·라인 수정 후 재실행. |
+| tsc 컴파일 실패 | Pydantic 커맨드와 인터프리터 drift. `commands.d.ts` 재생성 후 `loader.ts` 정합. |
+| 디스크 ENOSPC | `df -h /` 확인. `/tmp`의 재생성 가능한 캐시부터 정리. |
+| 멈춘 서버 종료 | `ps`로 **정확한 PID** 찾아 그것만 `kill`. 패턴 일괄 kill 금지. |
+
+---
+
+## 8. 참조
+- 전체 구조·결정: `docs/00_ARCHITECTURE.md`
+- v2 커맨드 계약: `docs/specs/16_commands.md`
+- 테스트 정책: `docs/specs/07_testing.md` · E2E 시나리오: `docs/80_E2E_SCENARIOS.md`
+- Phase 현황: `docs/60_PHASES.md`

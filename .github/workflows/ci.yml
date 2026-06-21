@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  gate:
+    name: gate (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install bun (client JS unit tests)
+        uses: oven-sh/setup-bun@v2
+
+      - name: Sync dependencies
+        run: uv sync --python ${{ matrix.python-version }}
+
+      - name: Install Playwright Chromium (E2E)
+        run: uv run playwright install --with-deps chromium
+
+      - name: Verify gate (pytest · ruff · mypy · bun · security AST)
+        run: uv run python scripts/verify.py
+        # 실타겟(live) 테스트는 pyproject addopts(-m 'not live')로 자동 제외 — CI는 합성 픽스처만.
+
+  secret-scan:
+    name: secret & PII scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

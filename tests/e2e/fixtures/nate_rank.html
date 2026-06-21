@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="UTF-8"><title>랭킹 뉴스 (E2E 픽스처)</title></head>
+<body>
+  <h1 id="page-title">실시간 랭킹</h1>
+  <!-- m.news.nate.com/rank/list 구조 모사: <li>[순위]<a href="/view/..">제목</a></li> -->
+  <ul id="rank-list">
+    <li>[1<a href="//m.news.nate.com/view/20260601n0001?list=rank">첫번째 기사 제목</a></li>
+    <li>[2<a href="//m.news.nate.com/view/20260601n0002?list=rank">두번째 기사 제목</a></li>
+    <li>[3<a href="//m.news.nate.com/view/20260601n0003?list=rank">세번째 기사 제목</a></li>
+    <li>[4<a href="//m.news.nate.com/view/20260601n0004?list=rank">네번째 기사 제목</a></li>
+    <li>[5<a href="//m.news.nate.com/view/20260601n0005?list=rank">다섯번째 기사 제목</a></li>
+    <!-- 광고/네비 li(기사 아님) — /view/ 미포함이라 추출에서 제외되어야 함 -->
+    <li><a href="/ad/banner">광고 배너</a></li>
+    <li>[6<a href="//m.news.nate.com/view/20260601n0006?list=rank">여섯번째 기사 제목</a></li>
+    <li>[7<a href="//m.news.nate.com/view/20260601n0007?list=rank">일곱번째 기사 제목</a></li>
+    <li>[8<a href="//m.news.nate.com/view/20260601n0008?list=rank">여덟번째 기사 제목</a></li>
+    <li>[9<a href="//m.news.nate.com/view/20260601n0009?list=rank">아홉번째 기사 제목</a></li>
+    <li>[10<a href="//m.news.nate.com/view/20260601n0010?list=rank">열번째 기사 제목</a></li>
+  </ul>
+</body>
+</html>

@@ -1,0 +1,71 @@
+# 19. Deployment & Scaling — 운영 한계 명시 · 확장 로드맵
+
+**책임:** 현 아키텍처의 **운영 한계를 명시적 계약으로 고정**하고, 서비스화 시 한계를 푸는
+경로(외부화 로드맵)를 정의한다. "어디까지가 설계 의도된 한계인가"를 사용자·운영자에게
+거짓 기대 없이 전달하는 것이 목적이다.
+**해소:** 전수 리뷰(아키텍트+서비스엔지니어) P0/P2.
+
+---
+
+## 1. 운영 한계 (Limitations — 의도된 경계, ★ D-limits)
+
+> 본 시스템의 1차 목표는 **내부·소규모 단일 노드** 수집이다. 아래는 결함이 아니라
+> **설계상 수용된 한계**이며, 푸는 방법은 §2 로드맵에 있다. README·`/status`·기동 로그로 노출한다.
+
+| 한계 | 근거(코드) | 영향 | 회피 |
+|---|---|---|---|
+| **단일 프로세스·단일 루프** | `00 §4.4`, `uvicorn --workers 1` | 수평 확장 불가, 1 레플리카 | §2 외부화 |
+| **인메모리 라이브 세션** | `SESSIONS`(`session_registry.py`) | 재시작 시 **교정 파이프 상태 소실**(수집 데이터는 무손실 보존) | §2 Redis |
+| **인메모리 인제스트 큐** | `InMemoryQueue`(`memory_queue.py`) | 재시작 시 인플라이트 큐 소실 → `reprocess_received()`로 복구 | §2 durable MQ |
+| **SPOF** | 단일 워커 | 프로세스 다운 = 전 서비스 다운 | §2 + 오케스트레이터 재기동 |
+| **SQLite 단일 노드** | `specs/30` | 다중 호스트 공유 불가, 쓰기 직렬화 | `specs/30` 옵션 Postgres |
+
+**불변식(한계 하에서도 보장):** 수신된 수집은 §00 §4.3 write-ahead로 **무손실**. 한계는
+"라이브 제어 상태의 휘발성"과 "수평 확장 불가"이지 **데이터 유실이 아니다**.
+
+## 2. 확장 로드맵 (한계 해소 — 인터페이스 교체)
+
+> 기존 의존 방향(`api → domain ← adapters`)을 유지한 채 **adapters만 교체**한다(`D-확장`).
+
+| 외부화 대상 | to-be | 교체 지점 | 트리거 |
+|---|---|---|---|
+| 라이브 세션 | **Redis**(op별 상태 + pub/sub 명령 전달) | `SessionRegistry` 인터페이스화 | 레플리카 ≥2 필요 시 |
+| 인제스트 큐 | **durable MQ**(Redis Stream/RabbitMQ) | `IIngestQueue` | 처리량·내구성 요구 시 |
+| 스토어 | **PostgreSQL**(JSONB) | `ICollectionRepository`(`specs/30`) | 다중 노드·쓰기 볼륨 시 |
+
+- 외부화 전까지는 **§1 한계를 README·기동 로그에 명시**해 기대치를 정렬한다.
+- 세션/큐를 외부화하면 `00 §4.4`의 `--workers 1` 제약이 풀린다(그 전까지 강제 유지).
+
+## 3. 그레이스풀 드레인 (종료 시 churn 감소)
+
+- 현재 lifespan은 종료 시 워커를 **즉시 cancel**(`main.py`) → 인플라이트 큐는 reprocess로만 복구.
+- to-be: 종료 신호 시 **publish 중단 → 큐 드레인(유계 타임아웃) → 워커 cancel** 순서. 데이터 정합성은
+  이미 보장되므로 이는 **불필요 재처리 감소**가 목적(필수 아님, 운영 품질).
+
+## 4. 스키마 마이그레이션 (현 try/except → 버전드)
+
+- 현재 `db.py`는 `try/except: ALTER TABLE ADD COLUMN`(가산만·무음 실패)으로 진화. **소규모 1차엔 충분**하나
+  rename/drop/백필 불가, 실패가 조용함.
+- to-be: **alembic**(또는 경량 버전드 러너) 도입 — `schema_version` 테이블 + 순차 up 마이그레이션.
+  SQLite/Postgres 공통 경로.
+
+## 5. 버전 단일화 (드리프트 제거)
+
+- `/status`의 version은 **`VERSION` 파일을 읽어** 노출(하드코딩 금지). `_read_version`(`specs/06`)
+  단일 헬퍼. `pyproject` version도 `VERSION`과 정합(현 `1.0.0`).
+
+## 6. 공개 URL 접근 한계
+
+- **PNA(Private Network Access) 제약:** 브라우저는 공개 페이지(https)에서 로컬호스트(http)로의 서브리소스 로드를 차단한다.
+  실 공개 사이트 수집 시 **공개 URL이 필수**이며, 기본 동작은 `cloudflared` try-tunnel 자동 시도이다.
+- **try-tunnel URL은 재시작마다 변경**: 고정 URL이 필요한 경우 `PUBLIC_URL` 환경변수로 사용자 지정 도메인을 설정한다.
+- 상세 계약: `specs/21_tunnel.md`.
+
+## Negative
+- ❌ 한계를 숨기고 "프로덕션 서비스"로 표기 ❌ 세션/큐 외부화 전 `--workers >1`
+- ❌ 마이그레이션을 파괴적 수동 SQL로 운영 DB에 직접 적용
+- ❌ 공개 사이트 수집 시 cloudflared/`PUBLIC_URL` 없이 localhost URL로 북마크릿 배포 (PNA 차단).
+
+## Golden Test 매핑
+- **GT-version**(향후): `FastAPI().version == VERSION 파일`(드리프트 차단).
+- **GT-limits-doc**(향후): README/`/status`에 단일노드 한계 문구·`workers` 경고 노출.

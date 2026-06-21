@@ -1,0 +1,64 @@
+"""액션 계약 단위 테스트 (specs/17) — 순수 도메인 로직, I/O·브라우저 없음.
+
+Golden Test: GT-action (parse_action 검증). 빠른 단위 레벨 — 화이트리스트 경계·필드.
+"""
+import sys
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from arachne.domain.actions import (  # noqa: E402
+    ALLOWED_ACTIONS,
+    ClickAction,
+    DragAction,
+    ExtractAction,
+    HoverAction,
+    ScrollAction,
+    SwipeAction,
+    parse_action,
+)
+
+
+def test_parse_each_action_type_GT_action():
+    """GT-action: 7개 액션 어휘가 각각 정확한 타입으로 검증된다."""
+    assert isinstance(parse_action({"action": "click", "selector": ".x"}), ClickAction)
+    assert isinstance(parse_action({"action": "scroll", "to": "bottom"}), ScrollAction)
+    assert isinstance(parse_action({"action": "hover", "selector": "#m"}), HoverAction)
+    assert parse_action({"action": "wait", "ms": 300}).action == "wait"
+    sw = parse_action({"action": "swipe", "selector": "#rail", "times": 3})
+    assert isinstance(sw, SwipeAction) and sw.direction == "left" and sw.times == 3
+    ex = parse_action({"action": "extract", "selector": "li a", "fields": ["text", "href"]})
+    assert isinstance(ex, ExtractAction) and ex.fields == ["text", "href"]
+
+
+def test_drag_accepts_selectors_or_coords_GT_action():
+    """GT-action: drag은 셀렉터 또는 좌표 둘 다 허용."""
+    d1 = parse_action({"action": "drag", "from_sel": ".a", "to_sel": ".b"})
+    assert isinstance(d1, DragAction) and d1.from_sel == ".a" and d1.to_sel == ".b"
+    d2 = parse_action({"action": "drag", "from_xy": [10, 20], "to_xy": [30, 40]})
+    assert d2.from_xy == [10, 20] and d2.to_xy == [30, 40]
+
+
+def test_swipe_defaults_GT_action():
+    """GT-action: swipe 기본값(direction=left, times=1)."""
+    sw = parse_action({"action": "swipe", "selector": "#c"})
+    assert sw.direction == "left" and sw.times == 1 and sw.distance is None
+
+
+def test_reject_script_and_unknown_GT_action():
+    """GT-action: 비-화이트리스트(script/임의 액션)는 ValidationError(교정 경계)."""
+    with pytest.raises(ValidationError):
+        parse_action({"action": "script", "code": "alert(1)"})
+    with pytest.raises(ValidationError):
+        parse_action({"action": "navigate", "url": "http://x"})
+    assert "script" not in ALLOWED_ACTIONS
+    assert ALLOWED_ACTIONS == {"click", "drag", "scroll", "hover", "wait", "swipe", "extract"}
+
+
+def test_extract_requires_fields_GT_action():
+    """GT-action: extract는 selector·fields 필수."""
+    with pytest.raises(ValidationError):
+        parse_action({"action": "extract", "selector": "li a"})  # fields 누락

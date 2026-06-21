@@ -1,0 +1,28 @@
+{
+  "phase": 1,
+  "comment": "Phase 1 전체 스코프(Phase 0 green 완료 → 식별 재추가) + v2 커맨드 런타임(specs/16). verify.py가 읽는다. 스펙: docs/00_ARCHITECTURE.md + docs/specs/*. 모듈 경로는 src/arachne/ 기준.",
+  "units": [
+    {"id": "1.1", "module": "main.py",                          "critical": true},
+    {"id": "1.2", "module": "domain/schemas.py",                "critical": true},
+    {"id": "1.3", "module": "adapters/store/sqlite_repo.py",    "critical": true},
+    {"id": "1.4", "module": "adapters/queue/memory_queue.py",   "critical": true},
+    {"id": "1.5", "module": "api/v1/command.py",                "critical": true},
+    {"id": "1.6", "module": "api/v1/collect.py",                "critical": true},
+    {"id": "1.7", "module": "api/v1/status.py",                 "critical": true},
+    {"id": "1.8", "module": "api/v1/identity.py",               "critical": true},
+    {"id": "1.11", "module": "client/ts/loader.ts",             "critical": true},
+    {"id": "1.12", "module": "client/loader.v2.js",             "critical": true},
+    {"id": "1.13", "module": "api/v1/admin.py",                 "critical": true},
+    {"id": "1.14", "module": "adapters/log_buffer.py",          "critical": false},
+    {"id": "1.15", "module": "api/v1/calibrate.py",             "critical": true},
+    {"id": "1.16", "module": "adapters/session_registry.py",    "critical": true},
+    {"id": "1.17", "module": "domain/actions.py",               "critical": true},
+    {"id": "1.18", "module": "domain/mcp_policy.py",            "critical": true},
+    {"id": "1.19", "module": "adapters/mcp/tools.py",           "critical": true},
+    {"id": "1.20", "module": "adapters/tunnel.py",              "critical": true},
+    {"id": "1.21", "module": "config.py",                       "critical": true}
+  ],
+  "golden_tests": ["GT-1", "GT-2", "GT-3", "GT-loss", "GT-seed", "GT-loader", "GT-register", "GT-correlate", "GT-E2E", "GT-E2E-v2", "GT-cors", "GT-cmd", "GT-dts", "GT-interp", "GT-build", "GT-siteid", "GT-sync", "GT-admin", "GT-pipe", "GT-rule", "GT-calib", "GT-action", "GT-recipe", "GT-https", "GT-tunnel", "GT-hardening", "GT-mcp", "GT-login", "GT-mcp-conc", "GT-ui-token", "GT-auth-token", "GT-no-hmac", "GT-tunnel-extract", "GT-tunnel-timeout", "GT-public-url-config", "GT-disable-tunnel", "GT-url-validation", "GT-tunnel-cleanup", "GT-tunnel-nonblocking", "GT-tunnel-webui", "GT-loader-baseurl"],
+  "public_routes": ["/api/v1/collect", "/agent/register"],
+  "min_assert_count": 12
+}

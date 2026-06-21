@@ -1,0 +1,68 @@
+[project]
+name = "arachne"
+# 버전 정책: 유의적 버전(SemVer) MAJOR.MINOR.PATCH. 단일 진실원은 루트 `VERSION` 파일.
+# 1.0.0 = 첫 안정 공개(공개 API 안정화 선언).
+version = "1.0.0"
+description = "Browser-session based dynamic control data collection system"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ArachneControl contributors" }]
+keywords = ["data-collection", "browser", "fastapi", "scraping", "command-control", "self-hosted"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Framework :: FastAPI",
+    "Topic :: Internet :: WWW/HTTP",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Developers",
+]
+dependencies = [
+    "fastapi>=0.111.0",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.2.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/TaewonyNet/ArachneControl"
+Repository = "https://github.com/TaewonyNet/ArachneControl"
+
+# uv 관리 개발 의존성(OS 무관·재현). `uv run`/`uv sync` 시 기본 포함.
+[dependency-groups]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "httpx>=0.27.0",        # FastAPI 통합테스트(TestClient)
+    "ruff>=0.5.0",
+    "mypy>=1.10.0",
+    "scrapling[fetchers]>=0.4.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/arachne"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = [
+    "live: 실타겟(m.nate.com) 실제 수집 — CI skip, '-m live'로만 실행",
+    "e2e: 헤드리스 브라우저 필요",
+]
+
+[tool.ruff]
+src = ["src", "tests"]
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+mypy_path = "src"
+ignore_missing_imports = true

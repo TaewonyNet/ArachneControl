@@ -1,0 +1,141 @@
+# 17. Live Calibration — 액션 레시피 교정 (목표 모델)
+
+**책임:** 북마크릿을 누르면 서버가 그 페이지를 **실시간 제어**해 **액션(click·drag·scroll…)으로
+페이지를 변형**시키고, **변형된 상태에서 특정 목록을 추출**하는 **레시피**를 만들고 검증·저장한다.
+이후 서버가 그 레시피를 재생해 실수집한다.
+**해소:** 맹목적 단일-셀렉터 등록 → **"액션 시퀀스 → 추출"을 어드민에서 제어·검증**하는 교정 루프.
+
+> `specs/16`(타입 커맨드) 위에 올라가며, 라이브 파이프 명령도 **타입 액션**으로 통일한다.
+
+---
+
+## 0. 핵심 개념
+
+- **레시피(recipe)** = `[변형 액션…] → [추출]` 의 이름붙은 시퀀스. **site_id에 귀속, 사이트당 여러 개.**
+  (같은 사이트라도 "랭킹 목록"·"댓글 목록" 등 추출이 다를 수 있음.)
+- **교정 세션** = op 1:1(운영자/북마크릿당 동시 1개). 교정 중 fast 폴링, 이탈 시 느린 하트비트(죽지 않음).
+- **제스처 역할 분리:** **드래그 = 변형 액션 전용**(슬라이더·정렬·패널). **클릭 = 변형 액션 + 추출 앵커 겸용.**
+- **보안 경계(명문화):** 교정 액션은 **화이트리스트 어휘만**(아래 §2). `script`(eval) **금지**.
+  폴링은 교정 중 + 어드민 활성 시에만. op 베어러·ADMIN_TOKEN 보안 모델 **그대로 유지**.
+
+## 1. 한눈에 보는 흐름
+
+```
+[북마크릿 클릭] → 연결(🟢, fast/slow 하트비트)
+       │
+[타임라인 구성] 어드민에서 단계 추가(클릭-픽으로 셀렉터 자동 / 직접 입력). ↑↓·수정·삭제
+       │  (기록 모드=제스처 자동 단계화는 Phase 6 후보)
+[단계별 테스트] 서버가 그 액션만 재생 → loader 실행 → 행위 검증 회신(✅/❌·DOM 변화)
+       │
+[전체 재생] 변형 시퀀스 끝까지 → 추출 단계의 '목록' 즉시 미리보기
+       │
+[이름 붙여 저장] recipe(site_id, name, steps, extract)
+       │
+[실수집] 서버가 op+recipe_id 재생 → 변형 → extract → collect
+```
+
+## 2. 타입 액션 어휘 (Pydantic union → 검증·발행)
+
+| action | args | 변형/추출 |
+|---|---|---|
+| `click` | `{selector}` | 변형(또는 추출 앵커) |
+| `drag` | `{from_sel?, to_sel?, from_xy?, to_xy?}` | 변형 |
+| `scroll` | `{to: "bottom" \| selector, by?: px}` | 변형 |
+| `hover` | `{selector}` | 변형 |
+| `wait` | `{ms?: int, until?: selector}` | 변형 |
+| `swipe` | `{selector, direction, times, distance?}` | 변형(슬라이딩 리스트/캐러셀 N회) |
+| `extract` | `{selector, fields[]}` | **추출(terminal)** |
+
+- 단일 진실원 = Python Pydantic `Action` union(`domain/actions.py`) → 발행 전 `parse_action` 검증.
+- `script` 등 비-화이트리스트는 교정에서 **거부**(422, 경계). 허용 = `ALLOWED_ACTIONS`(7종).
+
+## 3. 행위 검증 (각 액션 실행 후 회신)
+
+| action | 검증 신호 |
+|---|---|
+| click | `found`(요소 수) · `dom_delta`(클릭 후 MutationObserver 변화 수) |
+| drag | `moved`(대상 bbox 이동 Δ) / `dropped` |
+| scroll | `scroll_delta` · `new_nodes`(증가 요소 수) |
+| hover | `child_delta`(하위 노출 수) |
+| wait | `satisfied` |
+| swipe | `scroll_delta` · `scroll_left` · `times` |
+| extract | `count`(요소 수) · `items` · `sample`(상위 N건) |
+
+→ "클릭이 진짜 먹었나"를 **DOM 변화로 증명**. 어드민에 ✅/❌ + 변화 표시.
+
+## 4. 라이브 파이프(타입 액션 통일)
+
+| 메서드 | 경로 | 역할 |
+|---|---|---|
+| GET | `/agent/poll.js?op=&cb=` | (loader) 대기 액션 JSONP 수신. 대기 없고 어드민 이탈이면 `{cmd:"idle"}` |
+| POST | `/agent/action?op=` | (UI) 타입 액션 1개 투입(검증 후 큐 적재) |
+| GET | `/api/v1/action-result.json?envelope=` | (loader) 액션 실행 + 행위 검증 결과 회신 |
+| GET | `/agent/session?op=` | (UI) 연결·최신 검증·`last_extract`·규칙·히스토리. **호출이 admin_active 갱신** |
+
+- **fast/slow 하트비트(절대 죽지 않음):** loader는 항상 폴링하되, `idle` 수신 시 **느린 하트비트
+  (8s)**로 전환, 명령/어드민 복귀 시 **fast(2s)**. `setTimeout` 체이닝 + `onerror` 재예약으로
+  끊기지 않음. (이전 `stop`→`clearInterval` 영구중단 버그 해소 — 관리자 탭 백그라운드 스로틀)
+- **대기 명령은 절대 드롭 안 함**: poll은 먼저 drain, 명령 없을 때만 `idle`.
+- **연결 판정:** `last_poll` 20s 이내 → `connected`. admin 이탈 임계 10s(탭 전환 흡수).
+- **세션 만료 청소(인메모리 누수 방지):** `SessionRegistry`는 `SESSION_TTL_SECONDS`(1800s) 초과 무활동 세션을 제거한다. 청소는 `drain`(loader 폴링)뿐 아니라 **`status`(어드민 폴링)에서도** 60s 간격으로 트리거 — 모든 loader가 이탈해 drain이 끊겨도 어드민이 폴링하는 한 evict가 지속(전수 리뷰 반영).
+- **로깅(강제):** poll·session·action을 INFO 로깅 → WebUI 로그 탭/서버 로그에서 op 추적·진단.
+
+## 5. 레시피 저장·재생
+
+```
+recipes(recipe_id PK, site_id, host, name, steps_json, extract_json, created_by_op, updated_at)
+```
+| 메서드 | 경로 | 역할 |
+|---|---|---|
+| POST | `/agent/recipes?op=` | 저장/갱신(recipe_id 있으면 update). `host` 주면 site_id 해석 + 적용대상 라벨 |
+| GET | `/agent/recipes?site_id=` | 레시피 목록(사이트당 N) |
+| GET | `/agent/recipes/{id}` | 단건 |
+| DELETE | `/agent/recipes/{id}` | 삭제 |
+
+- **host = 적용 대상 라벨**(사람이 보는 호스트), **site_id = 불투명 merge 키**(host→resolve_site).
+- **실수집:** op+선택 recipe의 steps를 순차 발행 → loader가 변형 후 extract → collect 비콘.
+
+## 6. UI — 교정 콘솔 (어드민 창에서 제어)
+
+- **op 선택기**: 교정 대상 북마크릿(op) 드롭다운 + localStorage 복원 → 새로고침 후 재연결.
+- **ADMIN_TOKEN 영속(외부 노출 시 1회 입력)**: 컨트롤러는 토큰을 매 요청/매 URL로 다시
+  받지 않는다. 구현 계약 —
+  - URL `?token=`로 전달되면 `localStorage["arachne_admin_token"]`에 **저장(setItem)**.
+  - **저장 직후 URL에서 `token=`을 제거**(`history.replaceState`) — 주소창·브라우저 히스토리·
+    터널/프록시 access log에 토큰이 잔존하지 않게 한다(유출 방지, 보안 필수).
+  - 페이지 로드 시 `URL ?token=` → 없으면 **localStorage 복원(getItem)** 순으로 토큰 결정.
+  - **입력 UI**: 헤더에 `#token-input`(password) + **[저장]**(`saveTokenUi`: setItem 후 적용)·
+    **[비우기]**(`clearTokenUi`: removeItem) — URL 없이도 "1회 입력"으로 영속. 입력칸은 현재 토큰 prefill.
+  - 모든 admin 호출은 기존 `withTok()`로 자동 첨부(베어러 모델 유지).
+  - localStorage 접근은 try/catch(시크릿모드/차단 대비).
+  - 토큰은 **컨트롤러(WebUI)에만** 존재 — `op_id`와 달리 **북마크릿/로더엔 절대 넣지 않는다**
+    (북마크릿은 타겟 사이트 컨텍스트 실행 → 토큰 유출). 근거: 95_MANUAL §"외부 노출 시 인증".
+  - 검증: **GT-ui-token** + verify.py `check_ui_token_persist`(setItem·getItem·withTok 강제)
+    + `check_token_not_in_client`(클라 산출물에 토큰 키/ADMIN_TOKEN 미임베드 강제).
+- **액션 타임라인**: 단계마다 **↑/↓(순서)·테스트·수정(폼 로드 후 교체)·삭제**. 변형/추출(목록) 구분
+  표기·추출 초록 강조. `[전체 재생]` → `last_extract` 미리보기.
+- **추출 선택(클릭-픽)**: 클릭 앵커 → **패턴 일반화 + (사다리/제외는 향후)**.
+- **레시피**: 목록에 **적용 대상(host)+site_id** 명시, `[불러오기]`(타임라인 로드·같은 레시피 갱신)·`[삭제]`.
+
+## 7. 실 공개 사이트 — 공개 URL 필수 (★ PNA)
+- 브라우저 **Private Network Access**가 *공개 페이지 → localhost* 리소스 로드를 차단(CSP·
+  self-signed 무관). → 실 사이트엔 **공개 URL(cloudflared 터널/배포) 필수**(`D-pna`).
+- 실측: cloudflared 공개 URL로 실 m.news.nate.com 수집 성공(47건). 자동화 `pytest -m live`.
+
+## 8. Golden Test
+- **GT-action**: 타입 액션 enqueue→poll→실행→**행위 검증** 회신(+ swipe로 슬라이딩 리스트) + script 422.
+- **GT-recipe**: 사이트당 다중·단건·**host 저장·삭제**·7종 액션 복합 라운드트립.
+- **GT-pipe**: 투입→폴링→결과→세션·히스토리 + **다중 액션 순서 보존**.
+- **GT-calib**(실브라우저): 로더 주입→폴링 실행→검증→extract 미리보기. **GT-uistep**(bun): UI `buildStep` 7종.
+- **GT-https·GT-tunnel**: self-signed 인증서 + cloudflared URL 파싱. **(live)** 서버+터널+실 네이트.
+- **GT-ui-token**(실브라우저): URL `?token=` 1회 → localStorage 저장 → URL 없이 재방문 시
+  복원·자동 첨부로 admin 200, 저장본 제거 시 401(영속이 유일 출처임을 증명).
+  - **URL 제거**: `?token=` 진입 후 `page.url`에 토큰 미잔존(주소창·로그 유출 방지).
+  - **버튼 왕복**: `#token-input` 입력→[저장]→재방문 admin 200, [비우기]→admin 401(실 입력 UX).
+
+## Negative
+- ❌ 교정에서 `script`/임의 eval 발행 ❌ site_id 제거(merge key 유지) ❌ 레시피를 site 1:1로 강제
+- ❌ `stop`으로 로더 영구 정지(→ idle 하트비트) ❌ 대기 명령 드롭 ❌ 무타입 임시 명령(타입 액션 통일)
+- ❌ 실 공개 사이트를 localhost 서버로 주입(PNA 차단 — 공개 URL 필수)
+- ❌ ADMIN_TOKEN을 북마크릿/로더 등 **클라 산출물에 임베드**(타겟 사이트 노출 → `check_token_not_in_client` 적발)
+- ❌ URL `?token=`을 그대로 방치(히스토리·로그 유출 → `replaceState`로 제거)
