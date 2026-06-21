@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 런타임 데이터(수집 DB는 체크인 금지)
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# self-signed 인증서(체크인 금지 — 로컬 생성)
+certs/
+*.pem
+
+# TS 빌드 임시(생성 .d.ts·node 흔적 — loader.v2.js는 체크인 산출물이라 제외)
+node_modules/
+bun.lock
+bun.lockb
+src/arachne/client/ts/commands.d.ts
+
+# 내부 운영 파일 (AI 실행자 지침·세션 아티팩트·개발 진행 기록 — 공개 저장소 제외)
+.opencode/
+.archive/
+.omo/
+AGENTS.md
+agent_progress/
