@@ -1,46 +1,66 @@
 # 아라크네 (Arachne)
 
-브라우저 세션 기반 **동적 제어형 데이터 수집 시스템**. 서버가 클라이언트(브라우저)의
-행동을 원격 통제하는 **명령-수행-보고(Command-Execute-Report)** 패턴.
+> 사용자의 **실제 브라우저 세션**으로 데이터를 수집하되, **무엇을 어떻게 수집할지는 서버가
+> 동적으로 발행**하는 데이터 수집 시스템. 서버가 클라이언트(브라우저)를 원격 통제하는
+> **명령-수행-보고(Command-Execute-Report)** 패턴.
 
-> 이름: 그리스 신화의 거미 **Arachne** — 브라우저를 거미줄처럼 타겟에 드리워 수집한다.
+이름의 유래: 그리스 신화의 거미 **Arachne** — 브라우저를 거미줄처럼 타겟에 드리워 수집한다.
 
-## 3대 철학
-- **Zero-Footprint** — 타겟 백엔드에 직접 부하 금지. 사용자 브라우저 세션 그대로 사용.
-- **Dynamic Control** — 수집 로직을 클라이언트에 하드코딩하지 않고 서버가 동적 발행.
-- **Decoupled Expansion** — 수집(Client)·제어(API)·저장(Store/Queue) 분리. PoC→확장 무중단.
+## 왜 만들었나
 
-## 한계 (Limitations) — 읽고 시작할 것
+크롤러를 새로 짤 때마다 겪는 문제 — **타겟 백엔드 부하/차단**, **로그인 벽**,
+**수집 로직이 바뀔 때마다 클라이언트 재배포**. Arachne는 이 셋을 설계로 푼다.
 
-1차 목표는 **내부·소규모 단일 노드** 수집이다. 아래는 결함이 아니라 **의도된 경계**다
-(상세·해소 로드맵: [`docs/specs/19_deployment_scaling.md`](docs/specs/19_deployment_scaling.md)).
+- 타겟 서버에 직접 요청하지 않고 **이미 로그인된 사용자 브라우저**가 대신 수집한다(Zero-Footprint).
+- 수집 규칙(셀렉터·액션·추출)은 **서버가 런타임에 발행** → 북마크릿은 한 번 등록하면 영구 불변,
+  로직 변경은 **서버만 바꾸면 모든 클라이언트에 즉시 반영**.
+- 수집·제어·저장이 인터페이스로 분리돼 **PoC에서 확장까지 무중단**.
 
-- **단일 프로세스.** `uvicorn --workers 1`만 지원. 라이브 세션(교정)·인제스트 큐가 **프로세스 메모리**라
-  수평 확장 불가·SPOF. → 서비스화 시 Redis/MQ로 외부화(인터페이스 교체).
-- **재시작 = 라이브 제어 상태 소실.** 단, **수신된 수집 데이터는 무손실**(write-ahead + reprocess).
-- **저장소 기본 SQLite**(단일 노드·단일 라이터). 다중 노드·쓰기 볼륨은 **옵션 PostgreSQL**
-  (`DB_URL=postgresql://…` + `arachne[postgres]`). → `docs/specs/30_store.md`.
-- **관리 인증은 기본 ON**(Jupyter식): 토큰 미설정 시 기동 시 자동 생성되어 접속 URL이 로그에 찍힌다.
-  외부 노출 전 인증을 끄지 말 것. → `docs/specs/08_security_legal.md`.
+## 특징
 
-## 문서 지도 (golbin 구조)
-| 경로 | 내용 |
-|---|---|
-| **`docs/95_MANUAL.md`** | **★ 운영·테스트 매뉴얼(시작·게이트·빌드·기동·스모크·트러블슈팅) — 모든 실행 명령의 단일 출처** |
-| `docs/00_ARCHITECTURE.md` | 전체 목표·NFR·컴포넌트·최상위 Contract·결정 |
-| `docs/01_REVIEW_PRIORITIES.md` | 3관점 리뷰(아키/개발/사업)·우선순위(P0~P2) |
-| `docs/specs/05_config.md` | 설정/환경/타겟 등록 계약 |
-| `docs/specs/10..50_*.md` | 모듈별 상세 스펙(입출력 Contract·에러정책·상태관리) |
-| `docs/specs/06_observability.md` | 카운터·로깅·status·Runbook |
-| `docs/specs/07_testing.md` | 테스트 하네스(lifespan·픽스처·마커·GT라벨) |
-| `docs/specs/08_security_legal.md` | 보안 경계·**Jupyter식 토큰 인증**·실타겟(nate) 법적 가드 |
-| `docs/specs/19_deployment_scaling.md` | **운영 한계 명시·확장 로드맵**(외부화·마이그레이션) |
-| `docs/60_PHASES.md` | Phase별 구현 체크리스트(P0 반영) |
-| `docs/70_WORKING_AGREEMENT.md` | 코드/테스트 전략·QA 지침 |
-| `docs/80_E2E_SCENARIOS.md` | 구체 동작 예시·실데이터 시드 시나리오 |
-| `docs/90_SNIPPETS.md` | 복붙 프롬프트 스니펫·18단계 리뷰 루프 |
+- **Zero-Footprint 수집** — 타겟 백엔드에 직접 부하 금지. 사용자의 실 브라우저 세션(쿠키·로그인)을
+  그대로 쓰므로 로그인 벽 안쪽도 사람과 동일하게 접근.
+- **서버 동적 제어(v2 커맨드 인터프리터)** — 클라이언트는 제너릭 인터프리터, 서버가 타입 커맨드를
+  발행해 통일 제어. 북마크릿 불변·서버만 갱신. 단일 소스 Pydantic → TS 타입 자동생성(ES2017, Node 무의존).
+- **클릭만으로 수집 레시피 작성(라이브 교정)** — `/ui`에서 페이지 요소를 클릭하면 셀렉터 자동 생성,
+  변형 액션 시퀀스(`click·drag·scroll·hover·wait·swipe`) → `extract` 레시피를 저장. `script` eval 금지(화이트리스트 경계).
+- **무손실 적재** — 수신 즉시 write-ahead(동기 커밋 후 202) + `(task_id, stage)` 멱등 + 워커 전이.
+  **재시작/크래시 후 기동 시 자동 복구**(정체분 무인개입 stored 전이).
+- **MCP 에이전트 제어** — 라이브 파이프를 MCP 도구로 노출(host allowlist·동시성·rate·TTL 가드).
+  봇 회피·대량 스크래핑은 **비목표**.
+- **보안 secure-by-default** — 관리 인증 기본 ON(Jupyter식 자동 토큰), `script`/`beacon` 실행 경계,
+  핑거프린팅 미사용. (아래 [보안](#보안))
+- **무비용·이식성** — SQLite + 인메모리 큐 + 단일 FastAPI. 외부 유료 서비스 0. `uv` + `uv.lock`로 OS 무관 재현.
+  쓰기 볼륨이 커지면 **옵션 PostgreSQL**(인터페이스 교체).
 
-## 시작하기 — WebUI
+## 동작 원리
+
+```
+[사용자 브라우저]                         [FastAPI 서버]                 [Store]
+ 북마크릿(op 박힘)
+   └─ loader.v2.js?op= ──────────▶ Identity API ─ register(op·client)
+   인터프리터: commands.js 자가로드 ◀─ Command API ─ 검증된 타입 커맨드 발행
+   액션 수행(click·swipe·extract…)
+   2단계 수집(action→script) ─HTTP비콘(CORS-free)▶ Collection API
+                                       │  ① write-ahead: status=received 동기커밋 → 202
+                                       └─▶ InMemoryQueue ─▶ Worker ─▶ status=stored
+ 라이브 교정: 폴링 ◀────────────────  Live Calibration(op별 인메모리 세션·명령큐·결과)
+```
+
+흐름: **북마크릿 클릭 → 인터프리터 주입 → 서버 커맨드 수신·실행 → 2단계 수집 전송 → 무손실 적재 → 조회.**
+어느 도메인에서 실행해도 같은 `op_id`로 묶여 **도메인을 넘어 한 주체로 집계**된다.
+
+## 보안
+
+- **관리 인증 기본 ON** — 토큰 미설정 시 기동 시 자동 생성되어 접속 URL이 콘솔에 출력(Jupyter식).
+  timing-safe 비교, 토큰은 인메모리 로그로 새지 않음. `ADMIN_TOKEN`으로 고정 가능, `ARACHNE_DISABLE_AUTH=1`로만 명시적 무인증.
+- **클라 실행 경계** — 서버 응답을 클라가 `eval`하는 `script` 커맨드는 **기본 비활성**(`?allowScript=1` opt-in),
+  `beacon` 송출 대상은 **서버 오리진으로 제한**(임의 외부 유출 차단), 액션은 화이트리스트만.
+- **프라이버시** — `client_id`는 무의미 랜덤(GA식), 핑거프린팅 미수집.
+- **법적 가드** — 실 공개 타겟 수집은 수동 승인(`@pytest.mark.live`), robots/ToS 준수 책임은 운영자.
+  → [`docs/specs/08_security_legal.md`](docs/specs/08_security_legal.md)
+
+## 빠른 시작 — WebUI
 
 서버를 띄우고 브라우저로 `/ui`만 열면 클릭으로 다 된다(코드·curl 불필요).
 
@@ -51,24 +71,54 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # 의존성 설치 + 서버 기동
 uv sync
 DB_URL="sqlite:////tmp/arachne.db" uv run uvicorn arachne.main:app --app-dir src --port 8000
-# → http://127.0.0.1:8000/ui
+# → 콘솔의 🔑 접속 URL(토큰 포함)을 클릭 → http://127.0.0.1:8000/ui
 ```
 
 WebUI 탭: **현황 · 북마크릿 · 교정(액션 레시피) · 사이트 · 데이터 · 로그.**
-흐름: 북마크릿 생성 → 대상 페이지에서 클릭 → **교정** 탭에서 액션(click·scroll·swipe…)+추출 레시피
-작성·저장 → 자동 수집 → 데이터 확인. 북마크릿은 한 번만 등록하면 영구 사용.
+흐름: 북마크릿 생성 → 대상 페이지에서 클릭 → **교정** 탭에서 액션+추출 레시피 작성·저장 →
+자동 수집 → 데이터 확인. 북마크릿은 한 번만 등록하면 영구 사용.
 
-> ⚠️ **실 공개 사이트(네이트 등)는 공개 URL이 필수** — 브라우저 Private Network Access가
-> 공개 페이지→localhost 로드를 차단한다. **`ENABLE_TUNNEL=1`로 서버를 띄우면** cloudflared
-> 임시 quick tunnel이 자동으로 공개 https URL을 만든다(기본 OFF·로컬 전용. 실측: 실 네이트 수집 성공).
-> quick tunnel은 **임시(테스트·HTTPS 구성)용** — 정상 서비스는 고정 HTTPS 인증서 + 인바운드
-> (`PUBLIC_URL` 또는 리버스 프록시)가 필요하다. 자세히는 매뉴얼.
+### 실 공개 사이트 — 공개 URL 필요
 
-> **그 외 모든 작업은 매뉴얼 하나로 일원화 → [`docs/95_MANUAL.md`](docs/95_MANUAL.md)**
-> 설치 · 완료 게이트(`scripts/verify.py`) · 테스트 실행 · v2 클라 빌드 · 서버 기동 ·
-> curl 스모크 · 실브라우저 수동 검증 · 트러블슈팅. 명령은 전부 거기에 있다(여기서 중복하지 않는다).
+```bash
+ENABLE_TUNNEL=1 DB_URL="sqlite:////tmp/arachne.db" ARACHNE_PORT=8000 \
+  uv run uvicorn arachne.main:app --app-dir src --port 8000
+# → 로그에 "🌐 공개 URL: https://<랜덤>.trycloudflare.com" (실측: 실 네이트 수집 성공)
+```
 
-**버전**: `VERSION` 파일. 규약은 `docs/60_PHASES.md`.
+> ⚠️ 브라우저 Private Network Access가 *공개 페이지→localhost* 로드를 차단하므로 공개 URL이 필수다.
+> `ENABLE_TUNNEL=1`은 cloudflared **임시** quick tunnel(기본 OFF·로컬 전용). 정상 서비스는 고정 HTTPS
+> 인증서 + 인바운드(`PUBLIC_URL` 또는 리버스 프록시)가 필요하다.
+
+> **모든 실행 명령(설치·게이트·빌드·기동·스모크·트러블슈팅)은 매뉴얼 하나로 일원화**
+> → [`docs/95_MANUAL.md`](docs/95_MANUAL.md)
+
+## 한계 (의도된 경계)
+
+1차 목표는 **내부·소규모 단일 노드** 수집이다. 아래는 결함이 아니라 의도된 경계다
+(해소 로드맵: [`docs/specs/19_deployment_scaling.md`](docs/specs/19_deployment_scaling.md)).
+
+- **단일 프로세스**(`uvicorn --workers 1`) — 라이브 세션·큐가 프로세스 메모리라 수평 확장 불가·SPOF.
+  → 서비스화 시 Redis/MQ로 외부화.
+- **재시작 = 라이브 제어 상태 소실.** 단, **수신된 수집 데이터는 무손실**(write-ahead + 기동 자동 복구).
+- **저장소 기본 SQLite**(단일 노드·단일 라이터). 쓰기 볼륨은 옵션 PostgreSQL(`DB_URL=postgresql://…`).
+
+## 문서
+
+| 경로 | 내용 |
+|---|---|
+| **[`docs/95_MANUAL.md`](docs/95_MANUAL.md)** | **★ 운영·테스트 매뉴얼 — 모든 실행 명령의 단일 출처** |
+| [`docs/00_ARCHITECTURE.md`](docs/00_ARCHITECTURE.md) | 목표·NFR·컴포넌트·최상위 Contract·결정(D-id) |
+| [`docs/specs/`](docs/specs) | 모듈별 상세 스펙(설정·관측성·테스트·보안·식별·커맨드·교정·MCP·터널·저장·큐·클라) |
+| [`docs/60_PHASES.md`](docs/60_PHASES.md) · [`docs/80_E2E_SCENARIOS.md`](docs/80_E2E_SCENARIOS.md) | Phase 체크리스트 · E2E 시나리오 |
+
+## 개발
+
+```bash
+uv run python scripts/verify.py   # ★ 완료 게이트(pytest·ruff·mypy·bun·보안 AST) — 이 한 줄 exit 0 = DoD
+```
+
+기여는 [CONTRIBUTING.md](CONTRIBUTING.md), 보안 신고는 [SECURITY.md](SECURITY.md), 변경 이력은 [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
