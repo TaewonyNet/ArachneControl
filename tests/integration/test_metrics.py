@@ -2,7 +2,6 @@
 """GT-metrics: `/metrics`(Prometheus exposition) — `/status`와 동일 카운터를 텍스트로 노출."""
 import asyncio
 import os
-import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -57,8 +56,5 @@ def test_metrics_exposes_counters_and_reflects_collect_GT_metrics():
         assert pr.status_code == 202
 
         r1 = client.get("/metrics")
-        # worker가 큐를 소비해 별도 스레드에서 upsert를 마치도록 잠시 대기한 뒤 종료해야
-        # TestClient __exit__(lifespan shutdown)이 in-flight 스레드와 경합하지 않는다.
-        time.sleep(0.2)
         after = int([ln for ln in r1.text.splitlines() if ln.startswith("arachne_received_total")][0].split()[-1])
         assert after == before + 1, f"received_total이 collect 후 증가하지 않음: {before} -> {after}"

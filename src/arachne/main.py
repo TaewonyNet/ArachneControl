@@ -68,14 +68,37 @@ logger.setLevel(logging.INFO)
 LOG_BUFFER.setLevel(logging.INFO)
 logger.addHandler(LOG_BUFFER)
 
+# ★ 워커 유휴 신호(D-worker-safe-cancel) — 아래 두 백그라운드 태스크가 지금 DB 작업
+# 중(run_in_executor로 sqlite 스레드에 넘어간 상태)인지 추적한다. `asyncio.Task.cancel()`은
+# 이미 시작된 concurrent.futures 작업을 멈추지 못하고(스레드는 계속 실행), lifespan
+# shutdown 시 그 상태에서 무리하게 태스크를 취소하면 `asyncio.Runner.close()`의
+# `_cancel_all_tasks()`(★ `asyncio.shield()`로도 못 막음 — 루프 전체를 훑어 강제취소)가
+# 이벤트루프/커넥션을 정리하는 동안 스레드가 여전히 같은 sqlite3 커넥션을 쓰고 있어
+# C레벨 레이스로 세그폴트한다(실측: 반복 PUT 직후 즉시 TestClient 종료로 재현·확인).
+# 그래서 "안전한 지점"(큐 대기 중)에서만 취소되도록, 셧다운 쪽이 유휴 상태를 기다린 뒤에만
+# cancel()한다.
+# `asyncio.Event`는 생성 시점의 이벤트 루프에 묶인다(sqlite `_queue`/`_repo` 싱글톤·postgres
+# 커넥션 풀과 동일한 함정) — 그래서 모듈 전역으로 한 번만 만들지 않고, lifespan 기동마다
+# 새로 만든다(아래 `lifespan()` 시작부, `global`로 재바인딩).
+_queue_worker_idle: asyncio.Event | None = None
+_retention_worker_idle: asyncio.Event | None = None
+
+
 async def background_queue_worker() -> None:
+    assert _queue_worker_idle is not None, "lifespan이 태스크 생성 전에 반드시 초기화한다"
+    idle = _queue_worker_idle
     queue = get_queue()
     repo = get_repo()
     telemetry = get_telemetry()
     logger.info("Background queue worker started")
     while True:
         try:
-            envelope = await queue.consume()
+            envelope = await queue.consume()  # 취소해도 안전한 지점(사용자 sqlite 스레드 없음)
+        except asyncio.CancelledError:
+            logger.info("Background queue worker cancelled")
+            break
+        idle.clear()
+        try:
             logger.info(f"Consumed envelope for task_id: {envelope.task_id}, stage: {envelope.stage}")
             # 유계 재시도: 일시 DB 오류로 데이터 유실 방지. 실패해도 status=received로
             # 남아 재처리 가능(write-ahead, D-10).
@@ -92,33 +115,45 @@ async def background_queue_worker() -> None:
             if not stored:
                 telemetry.increment("errors")
                 logger.error("store 최종 실패 task=%s — received 상태 유지(재처리 대상)", envelope.task_id)
-        except asyncio.CancelledError:
-            logger.info("Background queue worker cancelled")
-            break
         except Exception as e:
             logger.error(f"Error in background queue worker: {e}")
             telemetry.increment("errors")
+        finally:
+            idle.set()
 
 _RETENTION_SWEEP_INTERVAL_S = 24 * 60 * 60  # 1일
+
+
+async def _wait_worker_idle(idle_event: asyncio.Event, *, label: str, timeout: float = 5.0) -> None:
+    """워커가 DB 작업을 마치고 안전한 지점(대기)으로 돌아올 때까지 대기 후 반환.
+    타임아웃 시 위험을 인지한 채 진행(드문 경로 — 위 `_queue_worker_idle` 주석 참조)."""
+    try:
+        await asyncio.wait_for(idle_event.wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        logger.warning("%s가 %.0fs 내 DB 작업을 못 끝냄 — 강제 취소 진행(세그폴트 위험 감수)", label, timeout)
 
 
 async def background_retention_worker() -> None:
     """RETENTION_DAYS>0일 때 기동 즉시 1회 + 이후 매일 오래된 수집 데이터를 정리한다
     (specs/08 §3, PII/보존정책). 기본(RETENTION_DAYS=0)은 무제한 보존이라 이 태스크가
     시작되지 않는다(lifespan에서 opt-in 시에만 생성)."""
+    assert _retention_worker_idle is not None, "lifespan이 태스크 생성 전에 반드시 초기화한다"
+    idle = _retention_worker_idle
     repo = get_repo()
     while True:
+        idle.clear()
         try:
+            # background_queue_worker와 동일한 이유(위 `_queue_worker_idle` 주석 참조)로
+            # DB 작업 구간을 idle 이벤트로 감싼다(cancel()이 이 구간을 직접 끊지 않게 유도).
             purged = await repo.purge_older_than(settings.RETENTION_DAYS)
             if purged:
                 logger.info("보존정책: %d일 경과 수집 데이터 %d건 정리", settings.RETENTION_DAYS, purged)
-        except asyncio.CancelledError:
-            logger.info("Background retention worker cancelled")
-            break
         except Exception as e:
             logger.error("보존정책 정리 실패: %s", e)
+        finally:
+            idle.set()
         try:
-            await asyncio.sleep(_RETENTION_SWEEP_INTERVAL_S)
+            await asyncio.sleep(_RETENTION_SWEEP_INTERVAL_S)  # 취소해도 안전한 지점
         except asyncio.CancelledError:
             logger.info("Background retention worker cancelled")
             break
@@ -126,6 +161,13 @@ async def background_retention_worker() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # asyncio.Event는 생성 시점의 이벤트 루프에 묶인다 — 매 기동(여러 TestClient(app)가
+    # 각자 새 루프를 만드는 테스트 환경 포함)마다 새로 만든다(위 `_queue_worker_idle` 주석).
+    global _queue_worker_idle, _retention_worker_idle
+    _queue_worker_idle = asyncio.Event()
+    _queue_worker_idle.set()
+    _retention_worker_idle = asyncio.Event()
+    _retention_worker_idle.set()
     # Run DB initialization on startup
     await init_db(settings.DB_URL)
     from arachne.api.deps import effective_admin_token
@@ -214,13 +256,16 @@ async def lifespan(app: FastAPI):
         yield
         _MCP_STATE["server"] = None
         _MCP_STATE["asgi"] = None
-    # Cancel the background worker task on shutdown
+    # Cancel the background worker task on shutdown — 단, DB 작업이 끝난 "안전한 지점"까지
+    # 기다렸다가 취소한다(위 `_queue_worker_idle` 주석 — 세그폴트 실측 후 수정).
+    await _wait_worker_idle(_queue_worker_idle, label="queue worker")
     worker_task.cancel()
     try:
         await worker_task
     except asyncio.CancelledError:
         pass
     if retention_task:
+        await _wait_worker_idle(_retention_worker_idle, label="retention worker")
         retention_task.cancel()
         try:
             await retention_task

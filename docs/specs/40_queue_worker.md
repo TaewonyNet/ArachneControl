@@ -28,8 +28,16 @@ worker loop:
     try: repo.upsert(env, status="stored"); telemetry.increment("stored"); break
     except: 백오프(0.5*attempt)
   else: telemetry.increment("errors")   # 3회 실패 → received 유지(재처리 대상)
-on shutdown: worker.cancel() → drain/cancel
+on shutdown: 워커가 안전한 지점(큐 대기 중)으로 돌아올 때까지 대기(최대 5s) → worker.cancel()
 ```
+- ✅ **D-worker-safe-cancel(v1.2.1):** `worker.cancel()`을 워커가 DB 작업(`run_in_executor` 경유
+  sqlite 스레드) 중일 때 호출하면, 취소된 스레드는 멈추지 않은 채(`concurrent.futures`는 이미
+  실행 중인 작업을 취소 못 함) `get_db_session_ctx`의 커넥션 close가 같은 커넥션을 다른
+  스레드가 여전히 쓰는 도중 실행돼 세그폴트할 수 있었다(`check_same_thread=False`가 허용하는
+  레이스, 실측 재현). `asyncio.shield()`도 `asyncio.Runner.close()`의 `_cancel_all_tasks()`가
+  루프의 모든 태스크를 무차별 강제취소해 못 막는다. **수정:** lifespan shutdown이 워커의
+  `asyncio.Event`(DB 작업 중엔 clear, 큐 대기로 돌아오면 set)를 먼저 기다린 뒤에만 cancel()한다
+  (`main.py:_wait_worker_idle`). `background_retention_worker`도 동일 패턴.
 - **단일 이벤트 루프·단일 프로세스 전제**(NFR: 내부·소규모). `uvicorn --workers >1` 금지(각 프로세스 큐 분리됨).
 
 ## 상태 관리·무손실

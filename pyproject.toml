@@ -4,7 +4,9 @@ name = "arachne"
 # 1.0.0 = 첫 안정 공개. 1.1.0 = iframe 페이지 제어 추출(frame_extract·frame_tour) 추가.
 # 1.2.0 = 운영 성숙도 로드맵: rate-limit·/metrics·데이터 보존정책·PostgreSQL 백엔드(옵션)·
 #         MCP 서버 실등록(옵션) + MCP host allowlist 자동 강제 + 게이트 정밀도 개선.
-version = "1.2.0"
+# 1.2.1 = 세그폴트 근본수정(D-worker-safe-cancel): 워커 DB 작업 중 취소 시 sqlite 커넥션
+#         C레벨 레이스(재현·확인 후 수정) — 안전한 지점(큐 대기)에서만 취소하도록 변경.
+version = "1.2.1"
 description = "Browser-session based dynamic control data collection system"
 readme = "README.md"
 requires-python = ">=3.10"

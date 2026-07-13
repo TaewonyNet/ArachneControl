@@ -5,6 +5,26 @@
 버전은 [유의적 버전(SemVer)](https://semver.org/lang/ko/) `MAJOR.MINOR.PATCH`를 사용합니다.
 - **MAJOR**: 비호환(breaking) 변경 · **MINOR**: 하위호환 기능 추가 · **PATCH**: 하위호환 버그 수정.
 
+## [1.2.1] - 2026-07-13
+
+**세그폴트 근본 수정** — 백그라운드 워커가 DB 작업 중일 때 취소되면 드물게 프로세스가
+크래시하던(exit 139) 문제를 재현·확인 후 수정.
+
+### Fixed
+- **워커 취소-DB작업 경합 세그폴트(D-worker-safe-cancel)**: `background_queue_worker`/
+  `background_retention_worker`가 `run_in_executor`로 sqlite 작업을 진행 중일 때 lifespan
+  shutdown이 `Task.cancel()`을 호출하면, 이미 실행 중인 스레드는 멈추지 않은 채(파이썬
+  `concurrent.futures`는 실행 중인 작업을 취소하지 못함) `get_db_session_ctx`의
+  `finally: conn.close()`가 같은 sqlite3 커넥션을 다른 스레드가 여전히 쓰는 도중 실행돼
+  (`check_same_thread=False`) C레벨 레이스로 세그폴트했다. `asyncio.shield()`로 감싸도
+  `asyncio.Runner.close()`의 `_cancel_all_tasks()`가 루프의 모든 태스크를 무차별 취소해
+  막지 못함을 실측으로 확인. 반복 PUT 직후 즉시 서버 종료 시나리오로 안정 재현(재현
+  스크립트 기준 exit 139) 후, lifespan shutdown이 워커의 `asyncio.Event`(DB 작업 중 clear,
+  큐 대기로 복귀 시 set)를 먼저 기다린 뒤에만 취소하도록 수정 — 800회 연속 재현 스크립트
+  무크래시로 검증.
+- 이에 따라 `tests/integration/test_metrics.py`의 방어적 `time.sleep(0.2)` 워크어라운드 제거
+  (근본 원인이 수정돼 더 이상 필요 없음).
+
 ## [1.2.0] - 2026-07-13
 
 **운영 성숙도 로드맵** — rate-limit·메트릭 export·데이터 보존정책·PostgreSQL(옵션)·MCP 서버
@@ -86,6 +106,7 @@
 - 완료 게이트 `scripts/verify.py`(pytest·ruff·mypy·bun·보안 AST). 라이선스 MIT.
 - 1차 목표는 내부·소규모 단일 노드. 단일 프로세스(인메모리 세션/큐) 한계는 의도된 경계이며 수평 확장은 인터페이스 교체로(`docs/specs/19_deployment_scaling.md`).
 
+[1.2.1]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.1
 [1.2.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.0
 [1.1.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.1.0
 [1.0.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.0.0

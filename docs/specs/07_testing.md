@@ -31,11 +31,19 @@ with TestClient(app) as c:           # ← lifespan 기동(worker 동작)
 ```
 - **금지:** lifespan 없이 collect→stored 단언(워커가 없어 영원히 received).
 - 적재 대기: 폴링(`await until stored, timeout=2s`)으로 단언(고정 sleep 지양).
-- **종료 경합 주의(★):** `PUT /collect` 직후 곧바로 `with TestClient(app)` 블록을 빠져나가면,
-  워커가 소비해 `run_in_executor`로 넘긴 sqlite 스레드가 아직 in-flight인 채 lifespan
-  shutdown(워커 task cancel)이 진행돼 **드물게 세그폴트**를 일으킬 수 있다(`asyncio.Task.cancel()`은
-  이미 던져진 스레드풀 작업을 멈추지 못함). collect를 발행하는 테스트는 블록을 벗어나기 전
-  짧게 대기(`time.sleep(0.1~0.2)` 또는 stored 폴링)해 워커가 소비를 마치게 한다.
+- ✅ **종료 경합(★ D-worker-safe-cancel, v1.2.1에서 근본 수정됨):** `PUT /collect` 직후 곧바로
+  `with TestClient(app)` 블록을 빠져나가면, 워커가 소비해 `run_in_executor`로 넘긴 sqlite
+  스레드가 아직 in-flight인 채 lifespan shutdown(워커 task cancel)이 진행될 수 있었다.
+  `asyncio.Task.cancel()`은 이미 던져진 스레드풀 작업을 멈추지 못하고(스레드는 계속 실행),
+  `asyncio.shield()`로도 못 막는다(`asyncio.Runner.close()`의 `_cancel_all_tasks()`가 루프의
+  모든 태스크를 강제 취소 — shield된 태스크도 예외 없이 포함). 그 상태에서 `get_db_session_ctx`의
+  `finally: conn.close()`가 같은 커넥션을 다른 스레드가 여전히 쓰는 도중 실행돼(`check_same_thread=False`)
+  C레벨 레이스로 **세그폴트**했다(반복 PUT+즉시 종료로 재현 확인, exit 139).
+  **수정:** `main.py`의 두 백그라운드 워커(`background_queue_worker`·`background_retention_worker`)가
+  DB 작업 구간을 `asyncio.Event`(`_queue_worker_idle`/`_retention_worker_idle`)로 감싸고, lifespan
+  shutdown은 `worker_task.cancel()` 전에 그 이벤트를 기다린다(`_wait_worker_idle`, 최대 5s) — 워커가
+  **안전한 지점(큐 대기 중)으로 돌아온 뒤에만** 취소한다. 재현 스크립트로 800회 연속 무크래시 확인.
+  이제 테스트는 별도 sleep/폴링 없이 `PUT` 직후 바로 `with TestClient(app)` 블록을 빠져나가도 안전하다.
 
 ## 픽스처 데이터
 - 임시 DB: `settings.DB_URL = sqlite:///<tmp>.db`, 테스트 전후 `.db/.db-wal/.db-shm` 정리.
