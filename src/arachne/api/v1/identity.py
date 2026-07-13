@@ -12,8 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
-from arachne.api.deps import get_repo, require_admin
-from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
+from arachne.api.deps import CollectionRepo, get_repo, require_admin
 from arachne.config import settings
 from arachne.domain.commands import CollectCmd, parse_command
 from arachne.domain.schemas import ClientProfile
@@ -194,7 +193,7 @@ def _server_origin(request: Request) -> str:
 async def create_operator(
     request: Request,
     body: OperatorCreateRequest = OperatorCreateRequest(),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> OperatorCreateResponse:
     """POST /agent/operators — op_id 발급 및 북마크릿 반환."""
     op_id = await repo.issue_operator(label=body.label)
@@ -205,7 +204,7 @@ async def create_operator(
 @router.get("/agent/operators", dependencies=[Depends(require_admin)])
 async def list_operators(
     request: Request,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """GET /agent/operators — 운영중인 북마크릿(운영자) 목록 + 각자 북마크릿 코드."""
     origin = _server_origin(request)
@@ -219,7 +218,7 @@ async def list_operators(
 async def get_loader_js(
     request: Request,
     op: str = Query(default="unknown", description="operator token"),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> Response:
     """GET /agent/loader.js?op= — 실행기 번들 반환. 미등록 op도 200(lazy)."""
     # 미등록 op도 거부하지 않음(register 시 lazy 생성). 폴백 op는 loader에서 생성.
@@ -252,7 +251,7 @@ async def get_loader_v2_js(
 async def get_commands_js(
     op: str = Query(..., description="operator token"),
     target: str = Query(..., description="대상 호스트네임"),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> Response:
     """GET /agent/commands.js?op=&target= — 서버 검증 커맨드 시퀀스(CORS-free).
 
@@ -295,7 +294,7 @@ class OperatorRenameRequest(BaseModel):
 async def rename_operator_ep(
     op_id: str,
     body: OperatorRenameRequest,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """PATCH /agent/operators/{op} — 북마크릿 라벨 수정."""
     ok = await repo.rename_operator(op_id, body.label)
@@ -307,7 +306,7 @@ async def rename_operator_ep(
 @router.delete("/agent/operators/{op_id}", dependencies=[Depends(require_admin)])
 async def delete_operator_ep(
     op_id: str,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """DELETE /agent/operators/{op} — 북마크릿 삭제(수집 데이터·레시피는 보존)."""
     return {"op_id": op_id, "removed": await repo.delete_operator(op_id)}
@@ -316,7 +315,7 @@ async def delete_operator_ep(
 @router.post("/agent/register", response_model=ClientProfile)
 async def register_client(
     body: RegisterRequest,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> ClientProfile:
     """POST /agent/register — op lazy 등록 + client upsert."""
     # op_id lazy 등록 (미등록이어도 거부하지 않음)
@@ -333,7 +332,7 @@ async def register_client(
 @router.get("/agent/profile")
 async def get_profile(
     op: str = Query(..., description="operator token"),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """GET /agent/profile?op= — 주체 단위 집계 프로필. 미등록 op는 404."""
     profile = await repo.profile_by_op(op)

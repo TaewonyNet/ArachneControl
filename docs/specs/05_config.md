@@ -8,7 +8,7 @@
 ## 설정 항목 Contract
 | 키 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `DB_URL` | str | `sqlite:///arachne.db` | SQLite 경로(WAL). 테스트는 임시 파일 |
+| `DB_URL` | str | `sqlite:///arachne.db` | SQLite 경로(WAL, 기본). `postgresql://...`/`postgres://...`면 PostgreSQL(옵션, `arachne[postgres]` extra 필요) — `get_repo()`가 스킴으로 자동 분기(D-pg-optional, `specs/30`) |
 | `TARGETS` | str(JSON) → dict | `{}` | 타겟 등록(`specs/50`). `{host: {version, script, actions, entry?}}` |
 | `ALLOW_ORIGINS` | str/list → list | `["*"]` | CORS 허용 출처. CSV/JSON 문자열 파싱 |
 | `ADMIN_TOKEN` | str | `""` | 관리 인증 토큰(`specs/08 §5`). 빈 값이면 기동 시 자동 생성(secure-by-default). **DISABLE_AUTH보다 우선** |
@@ -21,6 +21,10 @@
 | `DISABLE_TUNNEL` | bool | `False` | kill-switch — `True`면 `ENABLE_TUNNEL`보다 우선해 터널 완전 억제. (`specs/21`) |
 | `ARACHNE_PORT` | int | `8000` | cloudflared가 가리킬 로컬 포트. 환경변수는 **반드시 `ARACHNE_PORT`** — 표준 `PORT`와 충돌 방지. (`specs/21`) |
 | `TUNNEL_WAIT_SECS` | int | `15` | cloudflared URL 백그라운드 탐지 타임아웃(초). 범위: 5~60. (`specs/21`) |
+| `RATE_LIMIT_ENABLED` | bool | `True` | `RateLimitMiddleware` on/off(`False`면 전체 비활성). 빈값→False(D-flag-normalize와 동일 패턴). (`specs/08 §7`) |
+| `RATE_LIMIT_PER_MINUTE` | int | `600` | 분당 요청 상한(고정 윈도). `op` 쿼리파라미터 > client IP 순 키. `<=0`이면 실질 비활성. (`specs/08 §7`) |
+| `RETENTION_DAYS` | int | `0` | `0`=무제한 보존(기본, 안전). `N>0`이면 `received_at` 기준 N일 경과 수집 데이터를 기동+매일 자동 정리. 음수/파싱불가는 검증기가 `0`으로 폴백. (`specs/08 §3`) |
+| `ENABLE_MCP` | bool | `False` | `True`면 `/mcp`(MCP 도구 서버) 활성화(`ARACHNE_ENABLE_MCP`). `arachne[mcp]` extra(mcp SDK) 필요 — 미설치면 마운트 자체가 생략. 요청 시점 동적 게이트(D-mcp-fresh-lifespan). (`specs/18`) |
 
 ## 로딩 규칙
 - `pydantic_settings.BaseSettings`, `model_config = SettingsConfigDict(env_file=".env", extra="ignore")`.

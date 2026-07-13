@@ -2,7 +2,9 @@
 
 > Arachne를 **설치 → 테스트 → 빌드 → 기동 → 한 사이클 검증**까지 실행하는 실무 매뉴얼.
 > 모든 명령은 이 디렉터리(`ArachneControl/`) 기준. 툴체인은 **uv 전용**(OS 무관, 재현성).
-> 여기 적힌 명령은 실서버·실 네이트로 동작 확인된 것들이다(VERSION 1.1.0).
+> 여기 적힌 명령은 실서버·실 네이트로 동작 확인된 것들이다(VERSION 1.2.0). 단, `-m live`
+> 테스트는 실제 외부 사이트(Nate) 상태에 의존하므로 그쪽 CSP/마크업 변경 시 개별 실패할
+> 수 있다 — 그래서 완료 게이트(`scripts/verify.py`)에서 제외돼 있다(§1).
 
 ---
 
@@ -165,6 +167,9 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
 | **기동 자동 복구** | 재시작 시 `received`에 멈춘 수집을 자동으로 `stored` 전이(무손실) | 수동 `/admin/reprocess`도 유지 |
 | **큐 포화** | 드롭 시 `/status.queue_dropped` 카운터 증가(관측), 데이터는 `received` 보존 | 0 초과면 워커 적체 신호 |
 | **MCP 가드** | host allowlist(기본 거부)·동시성 상한·rate·TTL + 좀비 슬롯 자동 청소 | `domain/mcp_policy.py` 상수 |
+| **Rate-limit** | 전 엔드포인트 분당 상한(기본 600, `op` 쿼리파라미터 우선 키) | `RATE_LIMIT_PER_MINUTE=0`으로 비활성 |
+| **데이터 보존정책** | 기본 무제한 보존(`RETENTION_DAYS=0`). `N>0` 설정 시 `N`일 지난 수집 데이터 자동 정리 | 수동 `POST /admin/retention/purge?days=N` |
+| **`/metrics`** | Prometheus 텍스트 노출 형식으로 카운터 6종+build_info 재노출(공개) | `/status`와 같은 소스 |
 
 > ⚠️ **`script` 커맨드 opt-in:** 컨트롤 서버 응답을 클라가 `new Function`으로 실행하는
 > escape-hatch는 신뢰 경계 전체를 서버로 끌어올린다(RCE 표면). 그래서 **기본 비활성**이며,
@@ -234,6 +239,24 @@ uv run pytest -m live -q     # 실제 m.news.nate.com 등 외부 타겟. 네트�
   만들어(PNA 우회) 로더 주입→extract→실데이터 검증. 요구: `cloudflared` 설치 + 네트워크.
   (공개 노출이므로 수동 트리거. 터널 파싱 로직은 `GT-tunnel` 단위테스트로 상시 가림.)
 
+### PostgreSQL 백엔드 테스트 — 접속 가능하면 자동 실행, 아니면 자동 skip
+```bash
+uv sync --extra postgres    # asyncpg 설치(1회)
+docker run -d --rm -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16-alpine
+ARACHNE_PG_TEST_DSN=postgresql://postgres:postgres@localhost:5432/postgres \
+  uv run pytest -m postgres -v   # tests/integration/test_postgres_repo.py (GT-store-pg)
+```
+- `live`와 달리 사람 승인이 필요한 게 아니라 순수 환경 문제라 addopts로 배제하지 않는다 —
+  `asyncpg` 미설치이거나 DSN에 접속 불가하면 그냥 skip(CI 기본 통과, 로컬에서 opt-in 검증).
+
+### MCP 서버 테스트 — `arachne[mcp]` 설치돼 있으면 기본 스위트에 포함, 없으면 자동 skip
+```bash
+uv sync --extra mcp
+uv run pytest tests/e2e/test_e2e_mcp_server.py -v   # GT-mcp-server — 실 mcp 클라이언트 왕복
+```
+- `postgres`와 같은 원칙: 사람 승인이 아니라 패키지 설치 여부 문제라 `pytest.importorskip`으로
+  자동 skip. 실 uvicorn 서버(ASGITransport 아닌)가 필요해 `tests/e2e/`에 위치.
+
 ### Golden Test 지도
 | GT | 범위 | 위치 |
 |---|---|---|
@@ -280,6 +303,20 @@ export TARGETS='{"example.com": {"version":1,"script":"return {}","actions":[],
   "collect":{"selector":"h1","fields":["text"]}}}'
 
 uv run uvicorn arachne.main:app --app-dir src --host 127.0.0.1 --port 8137 --log-level info
+```
+
+**옵션 PostgreSQL:** `uv sync --extra postgres`(asyncpg 설치) 후 `DB_URL=postgresql://user:pass@host:5432/dbname`
+로 지정하면 자동 분기(`specs/30`). SQLite와 동일 인터페이스라 코드 변경 불필요.
+
+**옵션 MCP 서버(에이전트 제어, `specs/18`):** `uv sync --extra mcp`(mcp SDK 설치) 후
+`ENABLE_MCP=1`로 기동하면 같은 프로세스·같은 포트의 `/mcp`에서 MCP 도구(list_recipes·
+run_recipe·get_result·connect·action·disconnect)가 노출된다. 기본 OFF(에이전트 제어 표면은
+노출 자체를 최소화). host allowlist(`MCP_HOST_ALLOWLIST`, `domain/mcp_policy.py`)가 기본
+거부이므로 실사용 전 반드시 설정.
+```bash
+uv sync --extra mcp
+ENABLE_MCP=1 uv run uvicorn arachne.main:app --app-dir src --port 8137
+# 다른 터미널에서 mcp SDK 클라이언트로 접속: http://127.0.0.1:8137/mcp
 ```
 - `/health` 200, lifespan이 DB 초기화 → **기동 자동 복구**(`received` 정체분 → `stored`) →
   백그라운드 워커 기동 순으로 수행.

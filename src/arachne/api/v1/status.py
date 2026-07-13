@@ -27,6 +27,7 @@ async def get_status(
         "stored": metrics.get("stored", 0),
         "errors": metrics.get("errors", 0),
         "queue_dropped": metrics.get("queue_dropped", 0),
+        "rate_limited": metrics.get("rate_limited", 0),
         "version": _read_version(),
         "base_url": base_url,
         "tunnel_mode": tunnel_mode,

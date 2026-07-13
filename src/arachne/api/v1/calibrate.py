@@ -19,8 +19,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ValidationError
 
 from arachne.adapters.session_registry import SESSIONS
-from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
-from arachne.api.deps import get_repo, require_admin
+from arachne.api.deps import CollectionRepo, get_repo, require_admin
 from arachne.domain.actions import FrameExtractAction, FrameTourAction, parse_action
 
 router = APIRouter()
@@ -85,7 +84,7 @@ async def poll_js(
 @router.get("/api/v1/trial.json", status_code=202)
 async def trial_result(
     envelope: str = Query(..., description="URL-encoded JSON: {op, host, selector, payload}"),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, str]:
     """GET /api/v1/trial.json — loader가 교정/클릭-픽 결과 회신(이미지 비콘)."""
     try:
@@ -121,7 +120,7 @@ async def enqueue_pick(op: str = Query(...), body: PickRequest = PickRequest()) 
 @router.get("/agent/session", dependencies=[Depends(require_admin)])
 async def get_session(
     op: str = Query(...),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """GET /agent/session?op= — 연결 상태 + 최신 결과 + 저장 규칙 + 교정 히스토리.
 
@@ -139,7 +138,7 @@ async def get_session(
 async def enqueue_action(
     op: str = Query(...),
     body: dict[str, Any] = Body(...),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """POST /agent/action?op= — 타입 액션 1개 투입(화이트리스트 검증, script 금지)."""
     try:
@@ -197,7 +196,7 @@ class RecipeRequest(BaseModel):
 async def save_recipe_ep(
     op: str = Query(default=""),
     body: RecipeRequest = RecipeRequest(name=""),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """POST /agent/recipes — 이름붙은 레시피 저장(site_id 귀속, 사이트당 N개)."""
     # 액션 검증(저장 전, 화이트리스트)
@@ -217,7 +216,7 @@ async def save_recipe_ep(
 @router.delete("/agent/recipes/{recipe_id}", dependencies=[Depends(require_admin)])
 async def delete_recipe_ep(
     recipe_id: str,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """DELETE /agent/recipes/{id} — 레시피 삭제."""
     return {"recipe_id": recipe_id, "removed": await repo.delete_recipe(recipe_id)}
@@ -226,7 +225,7 @@ async def delete_recipe_ep(
 @router.get("/agent/recipes", dependencies=[Depends(require_admin)])
 async def list_recipes_ep(
     site_id: str | None = Query(default=None),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """GET /agent/recipes?site_id= — 사이트의 레시피 목록(사이트당 N)."""
     return {"recipes": await repo.list_recipes(site_id)}
@@ -235,7 +234,7 @@ async def list_recipes_ep(
 @router.get("/agent/recipes/{recipe_id}", dependencies=[Depends(require_admin)])
 async def get_recipe_ep(
     recipe_id: str,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """GET /agent/recipes/{id} — 단건 레시피."""
     r = await repo.get_recipe(recipe_id)
@@ -248,7 +247,7 @@ async def get_recipe_ep(
 async def save_rule(
     op: str = Query(...),
     body: RuleRequest = RuleRequest(host="", selector=""),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """POST /agent/rule?op= — 교정 완료 규칙을 op에 1:1 저장."""
     return await repo.set_op_rule(op, body.host, body.selector, body.fields)

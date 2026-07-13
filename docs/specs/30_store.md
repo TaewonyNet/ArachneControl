@@ -68,7 +68,7 @@ class ICollectionRepository(ABC):
 - ❌ 멀티 라이터 동시 쓰기(WAL이어도 단일 라이터 원칙).
 - ❌ 단일 `task_id` UNIQUE(2단계 collect와 충돌 — 반드시 `(task_id,stage)`).
 
-## SQLite 한계 (★ 기본값 — 명시) 와 옵션 PostgreSQL (★ D-pg-optional)
+## SQLite 한계 (★ 기본값 — 명시) 와 옵션 PostgreSQL (✅ D-pg-optional, v1.2.0 구현됨)
 
 **기본은 SQLite**(무비용·무설정·이식성). 아래 한계를 README·`specs/19`에 명시한다.
 
@@ -78,14 +78,34 @@ class ICollectionRepository(ABC):
 | 단일 라이터(WAL) 직렬화 | 쓰기 볼륨 병목 | Postgres |
 | 연결 풀 없음(요청마다 connect/close, `db.py`) | connect 오버헤드 | Postgres 풀 |
 
-**옵션 PostgreSQL 지원 — 동일 인터페이스 교체(API/도메인 무변경):**
-- **선택 = `DB_URL` 스킴.** `sqlite:///...`(기본) | `postgresql://...` → `get_repo()`가 스킴으로
-  `SqliteCollectionRepository` / `PostgresCollectionRepository` 팩토리 분기.
-- **선택 의존성:** `arachne[postgres]` extra(asyncpg/psycopg) — 기본 설치엔 미포함(무비용 원칙 유지).
-- **PG 구현:** payload/client_meta는 **JSONB**, 연결 **풀링**, `UNIQUE(task_id,stage)` 동일 멱등.
-- **동일 Golden Test 재사용:** `GT-store`를 `DB_URL` 파라미터화로 SQLite·PG 양쪽 실행(PG는 CI opt-in).
+**옵션 PostgreSQL 지원 — 동일 인터페이스 교체(API/도메인 무변경, `adapters/store/postgres_repo.py`):**
+- **선택 = `DB_URL` 스킴.** `sqlite:///...`(기본) | `postgresql://...`/`postgres://...` →
+  `api/deps.py:get_repo()`가 `db.is_postgres_url()`로 `SqliteCollectionRepository` /
+  `PostgresCollectionRepository` 팩토리 분기. 두 구현은 **동일 공개 메서드 시그니처**를
+  제공하며, 핸들러(`admin.py`·`calibrate.py`·`identity.py`·`collect.py`)는 유니언 타입
+  `api/deps.py:CollectionRepo`로 DI 받아 mypy가 양쪽 구현의 메서드 존재를 상시 검증한다.
+- **선택 의존성:** `arachne[postgres]` extra(`asyncpg`) — 기본 설치엔 미포함(무비용 원칙 유지).
+  `db.py`는 `asyncpg`를 **함수 내부에서만** import해 SQLite 전용 설치의 임포트를 깨지 않는다.
+- **PG 구현 — 컬럼 타입은 SQLite와 동일하게 TEXT 유지(★ 설계 결정, JSONB 아님):** payload/
+  client_meta 등을 스펙 초안은 JSONB로 제안했으나, 실제로는 SQLite와 **동일하게 TEXT +
+  `json.dumps`/`json.loads`**로 구현했다. 이유: 두 백엔드가 완전히 동일한 직렬화 경로를
+  공유해야 두 구현의 동작이 갈릴 여지가 없다(JSONB로 가면 네이티브 dict 왕복과 TEXT
+  왕복이 미묘하게 달라질 위험). Postgres의 JSON 연산자로 직접 쿼리할 필요가 실제로
+  생기면 그때 JSONB 마이그레이션을 재검토(선점 금지).
+- **연결 풀링:** `db.py:get_pg_pool(dsn)`이 프로세스 전역 캐시(dsn별 1개, `asyncpg.create_pool`).
+  풀은 **생성 시점의 이벤트 루프에 묶이는 asyncpg 제약**이 있어(sqlite `_queue`/`_repo` 싱글톤과
+  같은 함정, `main.py` lifespan 주석 참조), 캐시된 풀의 루프가 현재 실행 루프와 다르면 폐기 후
+  재생성한다(여러 `asyncio.run()`이 각자 새 루프를 만드는 테스트 환경에서 실제로 발생·수정됨).
+- **`UNIQUE(task_id,stage)` 동일 멱등:** `INSERT ... ON CONFLICT (task_id, stage) DO UPDATE`로
+  SQLite의 `ON CONFLICT ... DO UPDATE`와 동일 계약.
+- **동일 Golden Test 재사용:** `GT-store-pg`(`tests/integration/test_postgres_repo.py`)가
+  SQLite의 `GT-2`(upsert→get 라운드트립·멱등·stats)와 동일 계약을 실제 PostgreSQL 컨테이너로
+  검증 + operator/client/site/target/recipe/purge/reprocess 전 메서드 표면. `arachne[postgres]`
+  미설치이거나 `ARACHNE_PG_TEST_DSN`(기본 `postgresql://postgres:postgres@localhost:5432/postgres`)에
+  접속 불가하면 **자동 skip**(`live`처럼 사람 승인이 필요한 게 아니라 순수 환경 문제라 opt-in
+  마커로 배제하지 않고 런타임에 판단).
 
 ## Golden Test 매핑
-- **GT-store** : upsert→get 라운드트립, (task_id,stage) 멱등(2회 upsert→1건), stats 카운트.
-  - **(향후)** `DB_URL` 파라미터화 — SQLite 기본 + PostgreSQL(opt-in) 동일 계약 통과.
-> 테스트에 `GT-store`(또는 GT-2 연계) 명시.
+- **GT-store**(≡`GT-2`) : upsert→get 라운드트립, (task_id,stage) 멱등(2회 upsert→1건), stats 카운트.
+- **GT-store-pg** : 위와 동일 계약을 PostgreSQL 백엔드로 재검증(§ 위 참조).
+> 테스트에 `GT-store`(또는 GT-2 연계)·`GT-store-pg` 명시.

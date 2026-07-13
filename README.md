@@ -29,12 +29,15 @@
   차례로 이동하며 추출) → 로더/세션 비단절. cross-origin은 클라·서버 이중 거부.
 - **무손실 적재** — 수신 즉시 write-ahead(동기 커밋 후 202) + `(task_id, stage)` 멱등 + 워커 전이.
   **재시작/크래시 후 기동 시 자동 복구**(정체분 무인개입 stored 전이).
-- **MCP 에이전트 제어** — 라이브 파이프를 MCP 도구로 노출(host allowlist·동시성·rate·TTL 가드).
-  봇 회피·대량 스크래핑은 **비목표**.
+- **MCP 에이전트 제어(옵션, v1.2.0)** — 라이브 파이프를 실제 MCP 서버(`arachne[mcp]` extra,
+  `ENABLE_MCP=1`)로 `/mcp`에 노출. host allowlist·동시성·rate·TTL 가드, 봇 회피·대량
+  스크래핑은 **비목표**.
 - **보안 secure-by-default** — 관리 인증 기본 ON(Jupyter식 자동 토큰), `script`/`beacon` 실행 경계,
-  핑거프린팅 미사용. (아래 [보안](#보안))
+  핑거프린팅 미사용, 전 엔드포인트 rate-limit(v1.2.0). (아래 [보안](#보안))
+- **관측성** — `/status`(JSON) + `/metrics`(Prometheus 텍스트 노출 형식, v1.2.0). 데이터 보존정책
+  (`RETENTION_DAYS`, 기본 무제한)으로 오래된 수집 데이터 자동 정리.
 - **무비용·이식성** — SQLite + 인메모리 큐 + 단일 FastAPI. 외부 유료 서비스 0. `uv` + `uv.lock`로 OS 무관 재현.
-  쓰기 볼륨이 커지면 **옵션 PostgreSQL**(인터페이스 교체).
+  쓰기 볼륨이 커지면 **옵션 PostgreSQL**(`arachne[postgres]` extra, v1.2.0 — 동일 인터페이스 자동 분기).
 
 ## 동작 원리
 

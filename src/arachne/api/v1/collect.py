@@ -7,8 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 from arachne.domain.schemas import CollectionEnvelope
 from arachne.domain.interfaces import ICollectionRepository, IIngestQueue
-from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
-from arachne.api.deps import get_repo, get_queue, get_telemetry, TelemetryTracker
+from arachne.api.deps import CollectionRepo, get_repo, get_queue, get_telemetry, TelemetryTracker
 
 router = APIRouter()
 logger = logging.getLogger("arachne")
@@ -107,7 +106,7 @@ async def sync_delta_jsonp(
     op: str = Query(..., description="operator token (주체 머지 키)"),
     since: str | None = Query(None, description="cursor: 이 ISO 시각 이후 델타만"),
     cb: str = Query("arachneSync", description="JSONP 콜백명"),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> Response:
     """GET /api/v1/sync.js?op=&since=&cb= — CORS-free date-delta pull(specs/16 §7).
 

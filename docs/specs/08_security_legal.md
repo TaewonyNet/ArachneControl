@@ -33,7 +33,12 @@
 
 ## 3. 데이터 보존/개인정보 (B4)
 - 수집 데이터는 로컬 DB에만. 개인정보(기사 본문 내 실명 등) 최소 수집·내부 한정.
-- 보존기한: 1차 무제한(로컬), P2에서 보존정책·아카이브.
+- ✅ **보존정책(v1.2.0, D-retention):** `RETENTION_DAYS`(기본 `0`=무제한 보존, 현 동작과 동일 —
+  자동 삭제는 명시 opt-in). `N>0` 설정 시 `received_at` 기준 `N`일 지난 `collections` 레코드를
+  기동 즉시 1회 + 매일(`background_retention_worker`) 자동 정리. 음수/파싱불가 값은 검증기가
+  `0`으로 안전 폴백(오타로 전체 데이터가 삭제되는 사고 방지). 수동 실행은
+  `POST /admin/retention/purge?days=N`(관리 인증, `days` 생략 시 서버 설정값 사용).
+  `sites`/`operators` 등 메타데이터는 대상 아님(수집 데이터만).
 
 ## 4. 브라우저 식별자 프라이버시 (`specs/15` client_id) — GA 방식
 - **핑거프린팅 미사용**(GA 동일): UA/화면/TZ 등 지문 **수집·해시 금지**. client_id는 **무의미 랜덤값** + localStorage.
@@ -78,12 +83,26 @@ notebook과 동일하게 **인증을 기본 켜고**, 운영자가 토큰을 몰
   무시로 구 클라가 `sig` 동봉해도 무해.
 - 무결성이 **실제 필요해질 때** HMAC을 *서명·검증·테스트가 있는 실기능*으로 재도입(선점 금지).
 
-## 7. Rate-limit · 데이터 읽기 인증 (P1 로드맵)
+## 7. Rate-limit · 데이터 읽기 인증
 
-- **Rate-limit:** 공개 엔드포인트(`/api/v1/collect`·`/agent/register`·무인증 시 `/agent/operators`)에
-  IP/op별 throttle(예: slowapi 또는 미들웨어). 현 방어는 payload 256KB 상한뿐.
-- **데이터 읽기 인증:** `/api/v1/collect/{task_id}`·`/api/v1/sync.js`는 require_admin 밖 →
-  UUID/op 비밀성에만 의존. **op 바운드 인가** 또는 관리 토큰 가드로 defense-in-depth 추가.
+- ✅ **Rate-limit(v1.2.0, `adapters/rate_limit.py::RateLimitMiddleware`):** 전 엔드포인트에
+  고정 윈도(60s) 상한(기본 `RATE_LIMIT_PER_MINUTE=600`, `RATE_LIMIT_ENABLED=1` 기본 ON).
+  키 우선순위 = **`op` 쿼리파라미터 > client IP**. cloudflared quick tunnel 등 리버스
+  프록시 뒤에서는 모든 외부 요청의 `request.client.host`가 로컬 루프백으로 수렴해 순수
+  IP 기반 쓰로틀이 무력화되므로, 이 시스템의 실제 인가 단위인 op_id를 우선 키로 쓴다.
+  초과 시 `429` + `Retry-After`, `rate_limited` 카운터 증가(`/status` 노출). `/health`는
+  면제(리버스 프록시·오케스트레이터 헬스체크가 오탐으로 막히지 않도록).
+- **데이터 읽기 인증(설계 유지, 의도적 미강제):** `/api/v1/collect/{task_id}`·`/api/v1/sync.js`
+  등 읽기 채널은 `require_admin` 밖이다. 이는 실수가 아니라 **의도된 설계**다 — 이
+  엔드포인트들은 자기 제출 상태 확인(클라가 방금 보낸 자기 데이터 조회)과 클라이언트
+  동기화(`sync.js`가 로더의 로컬 누적 캐시를 갱신)라는 정상 사용 흐름의 일부이므로,
+  일괄 `require_admin`을 걸면 그 흐름 자체가 깨진다. 대신 **엔트로피 기반 보안모델**로
+  방어한다: `op_id`는 `secrets.token_hex(12)`(96bit)·`task_id`는 `uuid4()`(122bit) — 전수
+  추측이 비현실적인 암호학적 난수이며 응답에 열거형 인덱스나 순번을 노출하지 않으므로
+  URL을 모르면 접근할 수 없다(GA `client_id`와 동일한 "불투명 토큰 = 접근권" 모델).
+  위 rate-limit이 무차별 열거(enumeration/브루트포스) 시도 자체를 늦춰 defense-in-depth를
+  더한다. 더 강한 격리가 필요해지면(다중 테넌트 등) **op 바운드 인가**(요청 헤더의 op와
+  조회 대상 레코드의 op_id 일치 검증)를 3차로 도입한다(선점 금지 — 실제 필요해질 때).
 
 ## Negative (하지 말 것)
 - ❌ `allow_credentials=True` + `["*"]` 동시 ❌ 실타겟 자동/대량 수집 ❌ robots 불허 무시
@@ -98,3 +117,7 @@ notebook과 동일하게 **인증을 기본 켜고**, 운영자가 토큰을 몰
 - **GT-auth-token**(향후): 토큰 미설정 시 자동 생성·기동 URL 노출, 무토큰 admin 호출 401,
   생성 토큰으로 200, `ARACHNE_DISABLE_AUTH=1` 시 경고+무인증.
 - **GT-no-hmac**(향후): 코드/스키마에 `HMAC_SECRET`·`sig` 부재(死코드 제거 강제).
+- **GT-ratelimit**: `tests/unit/test_rate_limit.py` — 상한 초과 429+`Retry-After`, `limit<=0` 비활성,
+  `/health` 면제, `op` 쿼리파라미터 키가 IP와 독립된 버킷(터널 뒤 IP 수렴 대비).
+- **GT-retention**: `tests/integration/test_retention.py` — N일 지난 레코드만 삭제·최근 레코드 보존,
+  `days<=0` no-op, 검증기의 음수/파싱불가 폴백, 관리자 수동 정리 엔드포인트.

@@ -6,6 +6,7 @@ S0 스펙에 맞추어 저장된 레시피를 조회하고 실행하며 결과�
 import threading
 import time
 from typing import Any, List, Dict
+from urllib.parse import urlparse
 
 from arachne.domain import mcp_policy
 from arachne.domain.mcp_policy import host_allowed
@@ -114,12 +115,20 @@ async def get_result(op: str) -> Dict[str, Any]:
     return SESSIONS.status(op)
 
 
-async def connect(op: str, host: str | None = None) -> Dict[str, Any]:
+async def connect(op: str, host: str | None = None, *, repo: Any = None) -> Dict[str, Any]:
     """MCP 점유 세션을 연결하고 관리자 권한을 표시합니다.
 
-    host를 넘기면 이후 action이 그 host를 allowlist로 검증한다(가드 누적).
+    host를 명시하면 그 값으로 allowlist를 검증한다(가드 누적). host를 생략하고
+    repo가 주어지면 해당 op의 최근 client_meta.url에서 hostname을 자동 유도해
+    바인딩한다(op→host 자동 강제 — 호출자가 host를 깜빡해도 무방비가 되지 않도록).
+    repo도 없고 host도 없으면 미바인딩(하위호환, S1 기본 계약만 적용).
     """
-    _HOLDER.connect(op, host)
+    resolved_host = host
+    if resolved_host is None and repo is not None:
+        last_url = await repo.last_client_url(op)
+        if last_url:
+            resolved_host = urlparse(last_url).hostname
+    _HOLDER.connect(op, resolved_host)
     SESSIONS.mark_admin(op)
     return SESSIONS.status(op)
 

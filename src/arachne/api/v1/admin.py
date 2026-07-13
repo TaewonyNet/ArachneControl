@@ -12,8 +12,8 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from arachne.adapters.log_buffer import LOG_BUFFER
-from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
-from arachne.api.deps import get_repo, get_telemetry, TelemetryTracker
+from arachne.api.deps import CollectionRepo, get_repo, get_telemetry, TelemetryTracker
+from arachne.config import settings
 
 # 인증: admin_router는 main.py에서 blanket `Depends(require_admin)`로 보호된다.
 # `/ui`(WebUI 셸) 면제는 require_admin 내부(_AUTH_EXEMPT_PATHS)에서 정식 처리한다.
@@ -30,7 +30,7 @@ class TargetCreateRequest(BaseModel):
 @router.post("/agent/targets")
 async def create_target(
     body: TargetCreateRequest,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """POST /agent/targets — 수집 사이트(타깃) 등록/수정. commands.js 가 즉시 반영."""
     return await repo.add_target(body.host, body.selector, body.fields)
@@ -38,7 +38,7 @@ async def create_target(
 
 @router.get("/agent/targets")
 async def list_targets(
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """GET /agent/targets — 등록된 수집 사이트 목록."""
     return {"targets": await repo.list_targets()}
@@ -47,7 +47,7 @@ async def list_targets(
 @router.delete("/agent/targets/{host}")
 async def delete_target(
     host: str,
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """DELETE /agent/targets/{host} — 사이트 등록 해제(수집 데이터는 보존)."""
     removed = await repo.delete_target(host)
@@ -58,7 +58,7 @@ async def delete_target(
 async def list_collections(
     op: str | None = Query(None, description="operator token(주체) 필터"),
     limit: int = Query(50, ge=1, le=500),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """GET /api/v1/collections — 최근 수집 데이터(WebUI 데이터 확인)."""
     rows = await repo.list_collections(op_id=op, limit=limit)
@@ -69,7 +69,7 @@ async def list_collections(
 async def delete_collection(
     task_id: str = Query(...),
     stage: str = Query(...),
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, Any]:
     """DELETE /api/v1/collections?task_id=&stage= — 수집 데이터 1건 삭제."""
     return {"task_id": task_id, "stage": stage, "removed": await repo.delete_collection(task_id, stage)}
@@ -77,7 +77,7 @@ async def delete_collection(
 
 @router.post("/admin/reprocess")
 async def reprocess_received(
-    repo: SqliteCollectionRepository = Depends(get_repo),
+    repo: CollectionRepo = Depends(get_repo),
     telemetry: TelemetryTracker = Depends(get_telemetry),
 ) -> dict[str, Any]:
     """POST /admin/reprocess — 'received'에 멈춘 수집을 'stored'로 복구(워커/큐 실패 복원)."""
@@ -85,6 +85,18 @@ async def reprocess_received(
     if n:
         telemetry.increment("stored", n)
     return {"reprocessed": n}
+
+
+@router.post("/admin/retention/purge")
+async def purge_retention(
+    days: int = Query(0, ge=0, description="0이면 RETENTION_DAYS 설정값 사용, 명시 시 그 값으로 즉시 실행"),
+    repo: CollectionRepo = Depends(get_repo),
+) -> dict[str, Any]:
+    """POST /admin/retention/purge — received_at 기준 N일 지난 수집 데이터 일괄 삭제(specs/08 §3).
+    `days` 생략 시 서버 설정(`RETENTION_DAYS`, 기본 0=무제한 보존)을 따른다."""
+    effective_days = days if days > 0 else settings.RETENTION_DAYS
+    purged = await repo.purge_older_than(effective_days)
+    return {"days": effective_days, "purged": purged}
 
 
 @router.get("/admin/logs")

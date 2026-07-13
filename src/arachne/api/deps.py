@@ -2,8 +2,14 @@ import threading
 import secrets
 from fastapi import Header, HTTPException, Query, Request
 from arachne.config import settings, Settings
+from arachne.adapters.store.db import is_postgres_url
 from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
+from arachne.adapters.store.postgres_repo import PostgresCollectionRepository
 from arachne.adapters.queue.memory_queue import InMemoryQueue
+
+# 두 백엔드가 동일한 공개 메서드 시그니처를 제공(D-pg-optional, `specs/30`) — 핸들러는
+# 이 유니언 타입으로 DI 받아 둘 다에서 mypy로 메서드 존재가 검증된다.
+CollectionRepo = SqliteCollectionRepository | PostgresCollectionRepository
 
 
 _GENERATED_ADMIN_TOKEN = secrets.token_urlsafe(24)
@@ -56,6 +62,7 @@ class TelemetryTracker:
             "stored": 0,
             "errors": 0,
             "queue_dropped": 0,   # 큐 포화로 드롭(write-ahead로 received 보존·reprocess 복구 대상)
+            "rate_limited": 0,    # rate-limit(429)으로 거부된 요청 수(specs/08 §7)
         }
 
     def increment(self, name: str, amount: int = 1) -> None:
@@ -69,18 +76,22 @@ class TelemetryTracker:
 
 telemetry = TelemetryTracker()
 
-_repo: SqliteCollectionRepository | None = None
+_repo: CollectionRepo | None = None
 _queue: InMemoryQueue | None = None
 
 def get_settings() -> Settings:
     return settings
 
-def get_repo() -> SqliteCollectionRepository:
+def _new_repo(db_url: str) -> CollectionRepo:
+    """DB_URL 스킴으로 백엔드 분기(D-pg-optional). `postgres(ql)://`면 Postgres, 그 외 SQLite."""
+    if is_postgres_url(db_url):
+        return PostgresCollectionRepository(db_url)
+    return SqliteCollectionRepository(db_url)
+
+def get_repo() -> CollectionRepo:
     global _repo
-    if _repo is None:
-        _repo = SqliteCollectionRepository(settings.DB_URL)
-    elif _repo.db_url != settings.DB_URL:
-        _repo = SqliteCollectionRepository(settings.DB_URL)
+    if _repo is None or _repo.db_url != settings.DB_URL:
+        _repo = _new_repo(settings.DB_URL)
     return _repo
 
 def get_queue() -> InMemoryQueue:

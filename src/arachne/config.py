@@ -41,7 +41,22 @@ class Settings(BaseSettings):
     ARACHNE_PORT: int = Field(default=8000, validation_alias=AliasChoices("ARACHNE_PORT"))
     TUNNEL_WAIT_SECS: int = Field(default=15, validation_alias=AliasChoices("ARACHNE_TUNNEL_WAIT_SECS", "TUNNEL_WAIT_SECS"))
 
-    @field_validator("DISABLE_AUTH", "DISABLE_TUNNEL", "ENABLE_TUNNEL", mode="before")
+    # Rate-limit (specs/08 §7, P1 로드맵 해소). 분당 요청 상한 — op_id(있으면)·client IP별
+    # 독립 카운터(터널 뒤에서는 IP가 전부 동일해질 수 있어 op 키를 우선한다).
+    # 0 이하면 비활성(로컬 개발 편의). 기본은 폴링 트래픽(fast 2s)을 고려한 넉넉한 상한.
+    RATE_LIMIT_ENABLED: bool = Field(default=True, validation_alias=AliasChoices("ARACHNE_RATE_LIMIT_ENABLED", "RATE_LIMIT_ENABLED"))
+    RATE_LIMIT_PER_MINUTE: int = Field(default=600, validation_alias=AliasChoices("ARACHNE_RATE_LIMIT_PER_MINUTE", "RATE_LIMIT_PER_MINUTE"))
+
+    # 데이터 보존정책(specs/08 §3, PII). 0(기본)=무제한 보존(현 동작 유지, 안전 기본).
+    # N>0이면 received_at 기준 N일 지난 수집 데이터를 기동 시 1회 + 매일 자동 정리.
+    RETENTION_DAYS: int = Field(default=0, validation_alias=AliasChoices("ARACHNE_RETENTION_DAYS", "RETENTION_DAYS"))
+
+    # MCP 서버 노출(specs/18 Phase6). 기본 OFF — 명시 opt-in(에이전트 제어 표면은
+    # host allowlist가 기본 거부라도 노출 자체를 최소화하는 게 secure-by-default).
+    # arachne[mcp] extra(mcp SDK) 미설치 시 True여도 경고 로깅 후 자동 skip(기동 크래시 금지).
+    ENABLE_MCP: bool = Field(default=False, validation_alias=AliasChoices("ARACHNE_ENABLE_MCP", "ENABLE_MCP"))
+
+    @field_validator("DISABLE_AUTH", "DISABLE_TUNNEL", "ENABLE_TUNNEL", "RATE_LIMIT_ENABLED", "ENABLE_MCP", mode="before")
     @classmethod
     def parse_bool_flag(cls, v: Any) -> bool:
         """빈 문자열/None/공백을 False로 정규화.
@@ -106,6 +121,17 @@ class Settings(BaseSettings):
             )
             return 15
         return n
+
+    @field_validator("RETENTION_DAYS", mode="before")
+    @classmethod
+    def validate_retention_days(cls, v: Any) -> int:
+        """음수/파싱불가 값은 0(무제한 보존, 안전 기본)으로 폴백 — 잘못된 값으로 전체
+        데이터가 실수로 삭제되는 사고를 방지한다."""
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            return 0
+        return n if n > 0 else 0
 
     @field_validator("TARGETS", mode="before")
     @classmethod

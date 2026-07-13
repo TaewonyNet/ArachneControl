@@ -10,12 +10,14 @@ specs/18 §1·§7.1: connect→action→disconnect 라이프사이클.
 ASDD 게이트(spec-as-test). 구현(adapters/mcp/tools.py S1 확장)은 실행자가 green으로 만든다.
 """
 import asyncio
+import os
 
 import pytest
 
 from arachne.adapters.mcp import tools as mcp_tools
 from arachne.adapters.mcp.tools import MCPPolicyError
 from arachne.adapters.session_registry import SESSIONS
+from arachne.config import settings
 from arachne.domain import mcp_policy
 
 
@@ -106,5 +108,58 @@ def test_mcp_s1_rejects_script_GT_mcp_conc(monkeypatch):
         await mcp_tools.connect("op_s")
         with pytest.raises(MCPPolicyError):
             await mcp_tools.action("op_s", {"action": "script", "code": "alert(1)"})
+
+    asyncio.run(_run())
+
+
+@pytest.fixture
+def _repo_db():
+    """op→host 자동 바인딩 테스트 전용 임시 DB(수집 이력 시딩 필요)."""
+    from arachne.adapters.store.db import init_db
+    from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
+
+    db_path = "test_mcp_s1_repo.db"
+    for suffix in ("", "-wal", "-shm"):
+        p = db_path + suffix
+        if os.path.exists(p):
+            os.remove(p)
+    settings.DB_URL = f"sqlite:///{db_path}"
+    asyncio.run(init_db(settings.DB_URL))
+    yield SqliteCollectionRepository(settings.DB_URL)
+    for suffix in ("", "-wal", "-shm"):
+        p = db_path + suffix
+        if os.path.exists(p):
+            os.remove(p)
+
+
+def test_mcp_connect_auto_binds_host_from_repo_GT_mcp_conc(monkeypatch, _repo_db):
+    """GT-mcp-conc: connect(op, repo=repo)는 host 생략 시 op의 최근 client_meta.url에서
+    host를 자동 유도해 바인딩한다(op→host 자동 강제). allowlist 밖이면 action이 거부되고,
+    allowlist 안이면 통과한다."""
+    from arachne.domain.schemas import ClientMeta, CollectionEnvelope
+
+    monkeypatch.setattr(mcp_policy, "MCP_ACTION_MIN_INTERVAL_S", 0.0)
+    repo = _repo_db
+
+    async def _run():
+        env = CollectionEnvelope(
+            task_id="t_auto_1", stage="script", target="auto.example.com",
+            collected_at="2026-07-13T00:00:00+00:00", payload={"k": 1},
+            client_meta=ClientMeta(url="https://auto.example.com/list", ua="t"),
+            op_id="op_auto", client_id="c")
+        await repo.upsert(env, status="stored")
+
+        # host 생략 + repo 제공 → last_client_url에서 자동 유도 → allowlist 밖이면 거부
+        monkeypatch.setattr(mcp_policy, "MCP_HOST_ALLOWLIST", frozenset())
+        await mcp_tools.connect("op_auto", repo=repo)
+        with pytest.raises(MCPPolicyError):
+            await mcp_tools.action("op_auto", {"action": "click", "selector": ".a"})
+        await mcp_tools.disconnect("op_auto")
+
+        # allowlist에 포함되면 통과
+        monkeypatch.setattr(mcp_policy, "MCP_HOST_ALLOWLIST", frozenset({"auto.example.com"}))
+        await mcp_tools.connect("op_auto", repo=repo)
+        res = await mcp_tools.action("op_auto", {"action": "click", "selector": ".a"})
+        assert res["enqueued"] == 1, f"자동 바인딩된 host가 allowlist에 있는데도 거부됨: {res}"
 
     asyncio.run(_run())

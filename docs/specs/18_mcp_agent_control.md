@@ -8,6 +8,12 @@
 > `specs/16`(타입 커맨드)·`specs/17`(라이브 교정) 위에 올라간다. 새 제어 어휘를 만들지 않고
 > 기존 `ALLOWED_ACTIONS`·교정 세션·op 베어러를 **그대로 재사용**한다. (`D-mcp`)
 
+> ✅ **구현 상태(v1.2.0):** S0+S1 도구 표면(`list_recipes`·`run_recipe`·`get_result`·`connect`·
+> `action`·`disconnect`)이 **실제 MCP 서버로 노출**됐다(`adapters/mcp/server.py`, mcp SDK
+> `FastMCP`). `main.py`가 `/mcp`에 마운트하고 `ENABLE_MCP=1`(기본 OFF) + `arachne[mcp]`
+> extra(mcp SDK) 설치 시에만 응답, 그 외엔 404(§2.1 참조). S2(`plan`·`save_recipe`)는
+> **아직 미구현**(향후 과제, 사람 승인 게이트가 실제 구현체보다 우선 확정돼야 함).
+
 ---
 
 ## 0. 경계 선언 (Non-goals — 먼저 못 박는다)
@@ -49,6 +55,29 @@
 
 - **`script`/`eval` 액션은 MCP 표면에 노출하지 않는다**(`ALLOWED_ACTIONS` ∩ MCP = 6종, extract 포함; script 제외).
 - MCP 서버는 별 프로세스가 아니라 **컨트롤 서버 내 어댑터**(`adapters/mcp/`)로, 동일 registry·repo를 공유한다.
+
+### 2.1 트랜스포트 구현 (✅ v1.2.0, `adapters/mcp/server.py` + `main.py`)
+
+- **전송:** mcp SDK `FastMCP`의 `streamable-http` 트랜스포트. FastAPI 앱과 **같은 프로세스·같은
+  포트**에 `/mcp`로 마운트(별도 프로세스·별도 포트 아님 — "컨트롤 서버 내 어댑터" 원칙 그대로).
+- **의존성:** `mcp` SDK는 `arachne[mcp]` extra(opt-in) — `uv sync --extra mcp`. 미설치 설치본은
+  `/mcp` 자체가 마운트되지 않는다(기동 크래시 없음, `is_mcp_available()`이 함수 내부에서만
+  `import mcp`를 시도).
+- **활성화:** `ENABLE_MCP`(기본 `False`) — 에이전트 제어 표면은 host allowlist가 기본 거부라도
+  **노출 자체를 최소화**하는 게 secure-by-default라 명시 opt-in. `/mcp`는 mcp SDK가 설치돼
+  있으면 라우트 자체는 항상 마운트해두고, `ENABLE_MCP=False`거나 서버 인스턴스가 없으면
+  **요청마다** 404를 반환(`_MCPGateMiddleware`, `main.py`) — FastAPI 라우트 마운트가 앱 구성
+  시점 1회로 고정되는 제약을, 활성화 판단만 동적으로 분리해 우회한다.
+- **세션 매니저 수명:** `StreamableHTTPSessionManager.run()`은 **인스턴스당 평생 1회만** 호출
+  가능한 mcp SDK 제약이 있다. `app`은 프로세스 내 모듈 싱글톤이라 lifespan이 여러 번(재시작·
+  테스트) 돌 수 있으므로, `FastMCP` 서버 객체는 **lifespan 기동마다 새로 생성**하고
+  `_MCP_STATE` dict로 "지금 살아있는" 인스턴스를 게이트가 매 요청 조회한다(모듈 싱글톤으로
+  두면 두 번째 기동에서 `RuntimeError: can only be called once`로 죽는다 — 실측 후 수정).
+- **도구 등록:** `build_mcp_server()`가 `tools.py`의 6개 함수를 `@server.tool()`로 얇게 래핑
+  (repo 등 내부 DI 인자만 주입, 사용자 노출 시그니처는 순수). `MCPPolicyError`는 그대로
+  raise하면 mcp SDK가 자동으로 MCP 에러 결과(`isError=True`)로 변환해 클라이언트에 전달—
+  이 계층이 `tools.py`의 가드(host allowlist·동시성·rate-limit·TTL)를 우회하거나 삼키지 않는다
+  (`tests/e2e/test_e2e_mcp_server.py`에서 실 mcp 클라이언트로 이 경로를 왕복 검증).
 
 ## 3. 정책 (단일 진실원 = 코드 상수)
 
@@ -95,6 +124,10 @@ MCP_MAX_SEQUENCE_LEN: int = 20     # plan/save 시퀀스 길이 상한
 - **GT-mcp**: S0 라운드트립 — `list_recipes`→`run_recipe`→`get_result`, allowlist 밖 호스트 거부.
 - **GT-mcp-conc**: `MCP_MAX_CONCURRENT` 초과 `connect` 거부(동시성 상한·S3 차단).
 - **GT-mcp-no-script**: MCP 어휘에 `script` 부재 + S2 저장 게이트(`MCP_ALLOW_RECIPE_SAVE=False`) 거부.
+- **GT-mcp-server**(✅ v1.2.0, `tests/e2e/test_e2e_mcp_server.py`): 실 mcp SDK 클라이언트로
+  `ENABLE_MCP=1` 실 서버(uvicorn, `/mcp`)에 접속해 (1) 도구 목록이 정확히 6종인지,
+  (2) 미연결 op의 `action`이 MCP 에러 결과로 거부되는지, (3) connect→action→get_result→
+  disconnect 정상 경로가 성공하는지 실 프로토콜 왕복으로 검증. `arachne[mcp]` 미설치 시 skip.
 
 ## 7. S0 구현 계약 (실행자용 — 게이트가 강제하는 정확한 시그니처)
 
@@ -193,8 +226,13 @@ class _Holder:
 _HOLDER = _Holder()
 
 
-async def connect(op: str) -> dict:
-    _HOLDER.connect(op)             # 동시성 상한 강제
+async def connect(op: str, host: str | None = None, *, repo: Any = None) -> dict:
+    resolved_host = host
+    if resolved_host is None and repo is not None:
+        last_url = await repo.last_client_url(op)   # op→host 자동 유도(D-mcp-auto-host)
+        if last_url:
+            resolved_host = urlparse(last_url).hostname
+    _HOLDER.connect(op, resolved_host)  # 동시성 상한 강제 + host 바인딩
     SESSIONS.mark_admin(op)
     return SESSIONS.status(op)
 
@@ -218,7 +256,7 @@ async def disconnect(op: str) -> dict:
 
 ### 7.2 S1 하드닝 (★ 전수 리뷰 반영 — D-mcp-revalidate)
 - **좀비 슬롯 sweep:** `connect`는 상한 검사 **전에** `_active`의 TTL 만료 슬롯을 청소한다. `connect`만 하고 `action`을 안 부른 채 방치된 op가 동시성 상한(`MCP_MAX_CONCURRENT`)을 영구 점유해 정당한 새 연결을 거부(DoS)하는 것을 막는다.
-- **host 바인딩(선택적 누적 강제):** `connect(op, host=None)`. host를 넘기면 `_active[op]["host"]`에 보관하고 `gate_action`이 그 host를 `host_allowed`로 검증한다(가드 누적, §1). host 미바인딩(None)이면 S1 기본 계약(동시성·rate·TTL·화이트리스트)만 적용 — op→host 매핑이 없는 호출(테스트·미연동)과의 호환. 완전 강제는 op→host 모델 확립 후(`00 §6.1`).
+- **host 바인딩(명시 + 자동 유도, D-mcp-auto-host):** `connect(op, host=None, *, repo=None)`. host를 넘기면 그 값을 `_active[op]["host"]`에 보관하고 `gate_action`이 `host_allowed`로 검증한다(가드 누적, §1). host를 생략하고 `repo`를 넘기면 `repo.last_client_url(op)`(op의 최근 수집 봉투 `client_meta.url`)에서 hostname을 자동 유도해 바인딩 — 호출자가 host 인자를 깜빡해도 allowlist가 무방비로 뚫리지 않는다. repo도 host도 없으면 미바인딩(하위호환, S1 기본 계약만 적용 — op→host 매핑이 없는 호출(테스트·MCP 서버 미연동)과의 호환).
 - **정규화 발행:** `action`도 `parse_action(spec).model_dump()`를 발행 — 원본 `spec`의 extra 필드 밀반입 차단(HTTP 경로와 일관).
 
 ## 8. E2E 검증 범위 + 향후 계획 (다계정 개인화 비교)

@@ -5,6 +5,46 @@
 버전은 [유의적 버전(SemVer)](https://semver.org/lang/ko/) `MAJOR.MINOR.PATCH`를 사용합니다.
 - **MAJOR**: 비호환(breaking) 변경 · **MINOR**: 하위호환 기능 추가 · **PATCH**: 하위호환 버그 수정.
 
+## [1.2.0] - 2026-07-13
+
+**운영 성숙도 로드맵** — rate-limit·메트릭 export·데이터 보존정책·PostgreSQL(옵션)·MCP 서버
+실등록(옵션). 모두 하위호환 기능 추가(기본값은 기존 동작과 동일하거나 더 안전한 쪽).
+
+### Added
+- **Rate-limit 미들웨어**(`adapters/rate_limit.py`): 전 엔드포인트 고정 윈도(60s) 상한(기본
+  600/분, `RATE_LIMIT_PER_MINUTE`). 키 우선순위 `op` 쿼리파라미터 > client IP(cloudflared 등
+  리버스 프록시 뒤에서 IP가 전부 동일해지는 문제 대비). 초과 시 429+`Retry-After`,
+  `rate_limited` 카운터(`/status`).
+- **`GET /metrics`**(Prometheus 텍스트 노출 형식, `api/v1/metrics.py`): 카운터 6종(published·
+  received·stored·errors·queue_dropped·rate_limited) + `arachne_build_info` 게이지. 새
+  의존성 없이 직접 구성.
+- **데이터 보존정책**(`RETENTION_DAYS`, 기본 `0`=무제한): `N>0` 설정 시 `received_at` 기준 N일
+  경과 수집 데이터를 기동 즉시+매일 자동 정리. 수동 트리거 `POST /admin/retention/purge`.
+- **PostgreSQL 백엔드(옵션, `arachne[postgres]` extra)**: `adapters/store/postgres_repo.py` —
+  `DB_URL=postgresql://...`면 자동 분기(`get_repo()`). SQLite와 동일 공개 메서드 시그니처를
+  유니언 타입(`api/deps.py:CollectionRepo`)으로 mypy가 상시 검증. asyncpg 네이티브 async
+  커넥션 풀링. `GT-store-pg`(`tests/integration/test_postgres_repo.py`)가 실 PostgreSQL로
+  SQLite와 동일 계약을 재검증(설치·접속 불가 시 자동 skip).
+- **MCP 서버 실등록(옵션, `arachne[mcp]` extra)**: `adapters/mcp/server.py` — mcp SDK
+  `FastMCP`로 S0/S1 도구(list_recipes·run_recipe·get_result·connect·action·disconnect)를
+  같은 프로세스·같은 포트의 `/mcp`에 streamable-http로 노출. `ENABLE_MCP`(기본 OFF) +
+  mcp SDK 설치 여부를 요청 시점마다 동적으로 재확인(`GT-mcp-server`가 실 mcp 클라이언트로
+  프로토콜 왕복 검증).
+- **MCP `connect` host 자동 강제**(`connect(op, repo=repo)`): host 인자를 생략해도 op의 최근
+  `client_meta.url`에서 hostname을 자동 유도해 allowlist를 바인딩 — 호출자가 host를 깜빡해도
+  무방비로 뚫리지 않음.
+
+### Changed
+- `scripts/verify.py` 정밀도 개선: `check_endpoint_auth`가 이제 GET도 스캔(admin 전용 GET에서
+  `require_admin` 누락 적발), `pytest.raises` 정확 매칭(이름에 우연히 "raises"가 들어간 무관
+  컨텍스트매니저 오판정 제거), 신설 `check_no_asgitransport_stored_fakegreen`이 lifespan
+  미기동 상태의 `status=="stored"` 가짜green 패턴을 정적으로 적발(D1 함정, `specs/07`).
+
+### Security
+- 개방 읽기 채널(`/api/v1/*.json`·`sync.js`)의 보안모델을 명문화: `require_admin`을 걸지 않는
+  것은 의도된 설계(자기 제출 확인·클라 동기화 정상 흐름 보존)이며, op_id(96bit)·task_id
+  (122bit) 엔트로피 + 신규 rate-limit로 defense-in-depth(`specs/08 §7`).
+
 ## [1.1.0] - 2026-07-12
 
 **iframe 기반 페이지 제어 추출** — 목록→상세 이동형 사이트를 최상위 내비게이션 없이 순회 수집.
@@ -46,5 +86,6 @@
 - 완료 게이트 `scripts/verify.py`(pytest·ruff·mypy·bun·보안 AST). 라이선스 MIT.
 - 1차 목표는 내부·소규모 단일 노드. 단일 프로세스(인메모리 세션/큐) 한계는 의도된 경계이며 수평 확장은 인터페이스 교체로(`docs/specs/19_deployment_scaling.md`).
 
+[1.2.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.0
 [1.1.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.1.0
 [1.0.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.0.0

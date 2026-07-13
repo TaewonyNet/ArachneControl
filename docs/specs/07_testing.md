@@ -31,6 +31,11 @@ with TestClient(app) as c:           # ← lifespan 기동(worker 동작)
 ```
 - **금지:** lifespan 없이 collect→stored 단언(워커가 없어 영원히 received).
 - 적재 대기: 폴링(`await until stored, timeout=2s`)으로 단언(고정 sleep 지양).
+- **종료 경합 주의(★):** `PUT /collect` 직후 곧바로 `with TestClient(app)` 블록을 빠져나가면,
+  워커가 소비해 `run_in_executor`로 넘긴 sqlite 스레드가 아직 in-flight인 채 lifespan
+  shutdown(워커 task cancel)이 진행돼 **드물게 세그폴트**를 일으킬 수 있다(`asyncio.Task.cancel()`은
+  이미 던져진 스레드풀 작업을 멈추지 못함). collect를 발행하는 테스트는 블록을 벗어나기 전
+  짧게 대기(`time.sleep(0.1~0.2)` 또는 stored 폴링)해 워커가 소비를 마치게 한다.
 
 ## 픽스처 데이터
 - 임시 DB: `settings.DB_URL = sqlite:///<tmp>.db`, 테스트 전후 `.db/.db-wal/.db-shm` 정리.
@@ -62,6 +67,11 @@ with TestClient(app) as c:           # ← lifespan 기동(worker 동작)
 
 ## Negative
 - ❌ lifespan 없이 합류 단언 ❌ `assert True`/항상통과 ❌ 외부 네트워크 의존(`live` 제외) ❌ 테스트 간 DB 누수.
+
+## ★ 게이트 정적 적발(D1 함정, `scripts/verify.py::check_no_asgitransport_stored_fakegreen`)
+같은 테스트 함수가 `TestClient(`/`LifespanManager`(lifespan 기동 경로) 없이 `httpx.ASGITransport(app=app)`만
+쓰면서 `status == "stored"` 등가비교를 단언하면 게이트가 FAIL로 적발한다(D1 함정 재발 방지 — 위 규칙을
+사람이 매번 기억하지 않아도 됨). `assert "stored" in data`처럼 키 존재만 확인하는 `in` 비교는 대상이 아니다.
 
 ## Golden Test 매핑
 - 본 하네스가 GT-seed/GT-E2E/GT-real을 *실제로 합류 검증*하도록 보장(`tests/e2e`·`tests/integration`).

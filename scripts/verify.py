@@ -116,10 +116,22 @@ def _assert_is_strong(a: ast.Assert) -> bool:
     return False
 
 
+def _is_pytest_raises_call(call: ast.Call) -> bool:
+    """정확히 `pytest.raises(...)` 또는 `from pytest import raises`발 `raises(...)`만 인정.
+    (느슨한 substring 매칭은 이름에 우연히 'raises'가 들어간 무관 컨텍스트매니저까지
+    강한 단언으로 오판정할 수 있다 — 정밀도 갭)."""
+    f = call.func
+    if isinstance(f, ast.Attribute) and f.attr == "raises":
+        return isinstance(f.value, ast.Name) and f.value.id == "pytest"
+    if isinstance(f, ast.Name) and f.id == "raises":
+        return True
+    return False
+
+
 def _func_has_raises(node: ast.AST) -> bool:
     return any(
         isinstance(w, ast.withitem) and isinstance(w.context_expr, ast.Call)
-        and "raises" in ast.dump(w.context_expr.func)
+        and _is_pytest_raises_call(w.context_expr)
         for n in ast.walk(node) if isinstance(n, (ast.With, ast.AsyncWith))
         for w in n.items
     )
@@ -207,11 +219,14 @@ def check_loader_fresh() -> None:
 
 
 def check_endpoint_auth(manifest: dict) -> None:
-    """향후 검증: 새 변경(mutating) 엔드포인트는 require_admin 보호 또는 public_routes
-    명시여야 한다. 무인증 엔드포인트 추가를 자동 적발(보안갭 클래스 예방)."""
+    """엔드포인트는 require_admin 보호 또는 public_routes 명시여야 한다.
+    GET도 포함(★ 정밀화) — 그렇지 않으면 `/agent/session`·`/agent/recipes`류
+    admin 전용 GET에서 require_admin이 실수로 빠져도 게이트가 못 잡는다.
+    공개 GET(로더·비콘·폴링 채널)은 op 비밀성 기반 설계이므로 public_routes에
+    명시적으로 화이트리스트(specs/08 §7)."""
     public = set(manifest.get("public_routes", []))
     blanket = _blanket_guarded_modules()  # main.py에서 실제 확인(하드코딩 아님)
-    mutating = {"post", "put", "delete", "patch"}
+    mutating = {"post", "put", "delete", "patch", "get"}
     api_dir = SRC / "api" / "v1"
     offenders: list[str] = []
     for f in sorted(api_dir.glob("*.py")):
@@ -420,6 +435,32 @@ def check_mcp_concurrency_guard() -> None:
     record(PASS, "MCP 동시성/rate/TTL 가드", "상한·rate·TTL 상수 강제 + connect/action/disconnect")
 
 
+def check_no_asgitransport_stored_fakegreen() -> None:
+    """ASGITransport+stored 가짜green 적발(★ D1, specs/07): `httpx.ASGITransport(app=app)`는
+    lifespan(init_db+worker)을 기동하지 않는다. 같은 테스트 함수가 `TestClient(`나
+    `LifespanManager`(lifespan 기동 경로) 없이 ASGITransport만 쓰면서 `status == "stored"`류
+    등가 비교를 단언하면, 워커가 전혀 돌지 않아도 우연히 통과하거나 원인 불명 실패로
+    남는 구조적 함정이다. 정적으로 그 조합을 적발한다."""
+    offenders: list[str] = []
+    for fname, node in _iter_test_funcs():
+        dump = ast.dump(node)
+        if "ASGITransport" not in dump:
+            continue
+        if "TestClient" in dump or "LifespanManager" in dump:
+            continue  # 같은 함수가 lifespan 기동 경로도 쓰면 안전
+        for n in ast.walk(node):
+            if not (isinstance(n, ast.Compare) and len(n.ops) == 1 and isinstance(n.ops[0], ast.Eq)):
+                continue
+            sides = [n.left, n.comparators[0]]
+            if any(isinstance(s, ast.Constant) and s.value == "stored" for s in sides):
+                offenders.append(f"{fname}::{node.name}")
+                break
+    if offenders:
+        record(FAIL, "ASGITransport+stored 가짜green", "lifespan 미기동인데 stored 등가단언: " + ", ".join(offenders[:8]))
+    else:
+        record(PASS, "ASGITransport+stored 가짜green", "위반 없음(D1 함정 미검출)")
+
+
 def main() -> int:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
 
@@ -463,6 +504,7 @@ def main() -> int:
     check_mcp_allowlist_enforced()      # MCP run_recipe host allowlist 강제(specs/18 S0)
     check_mcp_no_script()               # MCP 표면 script/eval 미노출(specs/18 경계)
     check_mcp_concurrency_guard()       # MCP S1 동시성·rate·TTL 가드(specs/18 §7.1)
+    check_no_asgitransport_stored_fakegreen()  # ASGITransport+stored 가짜green 적발(D1, specs/07)
 
     # (4) 실제 실행 — 거짓 green 차단 (pytest/ruff/mypy)
     run("pytest", ["pytest", "-q"])

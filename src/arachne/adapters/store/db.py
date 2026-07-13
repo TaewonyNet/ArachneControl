@@ -2,7 +2,16 @@ import sqlite3
 import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
+
+# Postgres 연결 풀 캐시(dsn별 1개, 프로세스 생존 동안 재사용 — 매 요청 신규 연결 금지).
+_PG_POOLS: dict[str, Any] = {}
+
+
+def is_postgres_url(db_url: str) -> bool:
+    """DB_URL 스킴이 PostgreSQL이면 True(D-pg-optional, specs/30)."""
+    return db_url.startswith("postgres://") or db_url.startswith("postgresql://")
+
 
 def get_db_path(db_url: str) -> str:
     """Extract SQLite db path from URL format."""
@@ -165,7 +174,88 @@ def _sync_init_db(db_path: str) -> None:
     finally:
         conn.close()
 
+_PG_DDL: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS tasks (
+        task_id TEXT PRIMARY KEY, target TEXT NOT NULL, version INTEGER NOT NULL,
+        script TEXT NOT NULL, actions TEXT NOT NULL, ttl_seconds INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+    );""",
+    """CREATE TABLE IF NOT EXISTS collections (
+        id BIGSERIAL PRIMARY KEY, task_id TEXT NOT NULL, stage TEXT NOT NULL,
+        target TEXT NOT NULL, payload TEXT NOT NULL, client_meta TEXT NOT NULL,
+        status TEXT NOT NULL, received_at TEXT NOT NULL, processed_at TEXT,
+        op_id TEXT, client_id TEXT, site_id TEXT, collected_at TEXT,
+        UNIQUE(task_id, stage)
+    );""",
+    """CREATE TABLE IF NOT EXISTS operators (
+        op_id TEXT PRIMARY KEY, label TEXT, created_at TEXT NOT NULL, last_seen TEXT NOT NULL,
+        rule_host TEXT, rule_selector TEXT, rule_fields TEXT
+    );""",
+    """CREATE TABLE IF NOT EXISTS clients (
+        client_id TEXT PRIMARY KEY, op_id TEXT NOT NULL, ua TEXT,
+        first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, seen_count INTEGER NOT NULL DEFAULT 1
+    );""",
+    """CREATE TABLE IF NOT EXISTS sites (
+        site_id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL
+    );""",
+    """CREATE TABLE IF NOT EXISTS site_hosts (
+        hostname TEXT PRIMARY KEY, site_id TEXT NOT NULL, created_at TEXT NOT NULL
+    );""",
+    """CREATE TABLE IF NOT EXISTS trials (
+        id BIGSERIAL PRIMARY KEY, op_id TEXT NOT NULL, host TEXT, selector TEXT,
+        payload TEXT NOT NULL, created_at TEXT NOT NULL
+    );""",
+    """CREATE TABLE IF NOT EXISTS recipes (
+        recipe_id TEXT PRIMARY KEY, site_id TEXT, host TEXT, name TEXT NOT NULL,
+        steps_json TEXT NOT NULL, extract_json TEXT, created_by_op TEXT, updated_at TEXT NOT NULL
+    );""",
+    """CREATE TABLE IF NOT EXISTS targets (
+        host TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1,
+        collect_selector TEXT, collect_fields TEXT, created_at TEXT NOT NULL
+    );""",
+    "CREATE INDEX IF NOT EXISTS idx_collections_op ON collections(op_id);",
+    "CREATE INDEX IF NOT EXISTS idx_collections_received ON collections(received_at);",
+    "CREATE INDEX IF NOT EXISTS idx_recipes_site ON recipes(site_id);",
+    "CREATE INDEX IF NOT EXISTS idx_trials_op ON trials(op_id);",
+)
+
+
+async def get_pg_pool(dsn: str):  # type: ignore[no-untyped-def]
+    """dsn별 asyncpg 커넥션 풀을 지연 생성·캐시(프로세스 전역 1개, `specs/30`).
+
+    asyncpg는 opt-in 의존성(`arachne[postgres]`)이라 함수 내부에서만 import한다 —
+    SQLite만 쓰는 설치에서 `db.py` 임포트가 깨지면 안 된다.
+
+    풀은 생성 시점의 이벤트 루프에 묶인다(asyncpg 제약, sqlite `_queue`/`_repo` 싱글톤과
+    동일한 함정 — `main.py` lifespan 주석 참조). 현재 실행 루프와 캐시된 풀의 루프가 다르면
+    (여러 `TestClient`/`asyncio.run()`이 각자 새 루프를 만드는 테스트 환경에서 발생)
+    낡은 풀을 버리고 새로 만든다 — 그러지 않으면 "Event loop is closed"로 죽는다.
+    """
+    loop = asyncio.get_running_loop()
+    cached = _PG_POOLS.get(dsn)
+    if cached is not None:
+        cached_loop, cached_pool = cached
+        if cached_loop is loop:
+            return cached_pool
+        # 낡은 루프에 묶인 풀 — 현재 루프에서 close()하면 그 자체가 실패하므로 폐기만.
+        _PG_POOLS.pop(dsn, None)
+    import asyncpg  # type: ignore[import-not-found]
+    pool = await asyncpg.create_pool(dsn=dsn, min_size=1, max_size=10)
+    _PG_POOLS[dsn] = (loop, pool)
+    return pool
+
+
+async def _pg_init_db(dsn: str) -> None:
+    pool = await get_pg_pool(dsn)
+    async with pool.acquire() as conn:
+        for stmt in _PG_DDL:
+            await conn.execute(stmt)
+
+
 async def init_db(db_url: str) -> None:
+    if is_postgres_url(db_url):
+        await _pg_init_db(db_url)
+        return
     db_path = get_db_path(db_url)
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, _sync_init_db, db_path)

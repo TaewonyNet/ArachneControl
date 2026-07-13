@@ -5,7 +5,7 @@ import sqlite3
 import asyncio
 from typing import Any
 from uuid import UUID
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from arachne.domain.interfaces import ICollectionRepository
 from arachne.domain.schemas import CollectionEnvelope, CollectionRecord, ClientMeta, ClientProfile
@@ -717,6 +717,22 @@ class SqliteCollectionRepository(ICollectionRepository):
                 "UPDATE collections SET status='stored', processed_at=? WHERE status='received'",
                 (now,),
             )
+            conn.commit()
+            return cur.rowcount
+
+        async with get_db_session_ctx(self.db_url) as conn:
+            return await loop.run_in_executor(None, _run, conn)
+
+    async def purge_older_than(self, days: int) -> int:
+        """`received_at`이 `days`일보다 오래된 수집 데이터를 일괄 삭제(specs/08 §3, PII/보존정책).
+        `days<=0`이면 아무것도 지우지 않고 0 반환(안전 기본 — 호출자가 opt-in 값을 넘겨야 삭제)."""
+        if days <= 0:
+            return 0
+        loop = asyncio.get_running_loop()
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+        def _run(conn: sqlite3.Connection) -> int:
+            cur = conn.execute("DELETE FROM collections WHERE received_at < ?", (cutoff,))
             conn.commit()
             return cur.rowcount
 

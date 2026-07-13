@@ -105,7 +105,7 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | D-확장 | 저장/큐 인터페이스 교체로 Postgres/MQ 전환 |
 | **D-auth-token** | 관리 인증 **기본 ON**(Jupyter식). 토큰 미설정 시 기동 시 자동 생성·접속 URL 로그. `ADMIN_TOKEN` 설정=안정 토큰, `ARACHNE_DISABLE_AUTH=1`=무인증(경고). fail-open 폐기 (`specs/08 §5`) |
 | **D-hmac-drop** | `HMAC_SECRET`·`sig` 필드 **제거**(선언만·검증 0의 死코드). 무결성 필요 시 *실구현*으로 재도입 (`specs/08 §6`) |
-| **D-pg-optional** | 기본 SQLite **한계 명시** + 옵션 PostgreSQL(`DB_URL` 스킴 분기, `arachne[postgres]` extra, 동일 인터페이스·GT) (`specs/30`) |
+| **D-pg-optional** | ✅ **(v1.2.0 구현)** 기본 SQLite **한계 명시** + 옵션 PostgreSQL(`postgres_repo.py`, `DB_URL` 스킴 분기, `arachne[postgres]` extra=asyncpg, `api/deps.py:CollectionRepo` 유니언으로 두 구현 동일 시그니처 mypy 검증, `GT-store-pg`) (`specs/30`) |
 | **D-limits** | 단일프로세스·인메모리 세션/큐·SPOF·SQLite 단일노드를 **의도된 한계로 명시**(README·기동로그). 데이터는 무손실, 한계는 라이브상태 휘발+수평확장 불가 (`specs/19`) |
 | D-readmodel | 읽기=`CollectionRecord`(status 포함), 쓰기=`CollectionEnvelope` 분리 (§4.2) |
 | D-opid | **도메인 넘는 통합 = `op_id` 토큰**(북마크릿에 박힘, **확장 미사용**). 미등록 op는 서버 lazy 등록(거부X). op 누락 시 로더 폴백(localStorage)은 **도메인별 한계**. 진짜 통합은 op 박힌 북마크릿만. 확장은 Phase 4 (`specs/15`) |
@@ -128,7 +128,7 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | **D-recipe** | 레시피 = `site_id` 귀속, **사이트당 N개**(같은 사이트도 추출 다름). op=세션/작성자(교정 1:1) |
 | **D-repo-mono** | `SqliteCollectionRepository` **단일 유지(분리 안 함)** — 내부 소규모라 분리 비용>이득. **재검토 트리거**: 다중 작성자·머지충돌·이해난이도 발생 시 |
 | **D-pna** | ★ **공개 사이트엔 공개 URL 필수.** 브라우저 Private Network Access가 *공개페이지→localhost* 차단(CSP·self-signed 무관). 실측: cloudflared 공개 URL로만 실 네이트 수집 성공. self-signed https는 로컬 직접 테스트용만 |
-| **D-mcp** | **(Phase6)** 라이브 파이프를 **MCP 도구**로 노출(에이전트 제어 수집). **봇 회피·대량 스크래핑은 비목표**. 스코프 S0(읽기전용)→S1(단발 액션)→S2(레시피 합성), **S3 팬아웃 금지**. 가드레일=host allowlist(기본 거부)·동시성 상한·rate-limit·op TTL을 **코드 상수+게이트로 강제** (`specs/18`) |
+| **D-mcp** | ✅ **(Phase6, S0+S1 서버 등록 v1.2.0)** 라이브 파이프를 **MCP 도구**로 노출(에이전트 제어 수집). **봇 회피·대량 스크래핑은 비목표**. 스코프 S0(읽기전용)→S1(단발 액션)→S2(레시피 합성, 미구현), **S3 팬아웃 금지**. 가드레일=host allowlist(기본 거부)·동시성 상한·rate-limit·op TTL을 **코드 상수+게이트로 강제**. 실제 노출은 `adapters/mcp/server.py`(mcp SDK `FastMCP`, `arachne[mcp]` opt-in extra)를 `main.py`가 `/mcp`에 마운트 — `ENABLE_MCP`(기본 OFF) 요청시점 동적 게이트(D-mcp-fresh-lifespan 참조) (`specs/18`) |
 
 ### 5.1 하드닝 결정 (전수 리뷰 P0~P2 반영 — secure-by-default·무손실 자동화)
 
@@ -140,12 +140,15 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | **D-script-optin** | 클라 `script` 커맨드(`new Function` eval, RCE 표면)는 **기본 비활성**. 로더 `src`에 `?allowScript=1` 명시(운영자 opt-in) 시에만 실행. 미허용 시 드롭+`console.warn` (`specs/16`·`specs/50`) |
 | **D-beacon-origin** | 클라 `beacon` 송출 대상(`to`)을 **서버 오리진으로 제한**(임의 외부 exfil 차단). 타 오리진은 드롭+경고 (`specs/16`) |
 | **D-op-sanitize** | `GET /agent/loader.js?op=`의 `op`를 화이트리스트 정규화(`^op_[a-f0-9]+$`, 미일치 시 `unknown`) — JS 본문 보간 전 반사형 인젝션 차단 (`specs/15`) |
-| **D-mcp-revalidate** | MCP `run_recipe`는 발행 시점에 각 step을 `parse_action`으로 **재검증**(저장 검증 단일 방어선 비의존)+`MCP_MAX_SEQUENCE_LEN` 상한, 전 step 통과 후에만 원자 발행. `action`/`run_recipe`는 정규화 모델(`model_dump()`) 발행(extra 밀반입 차단). `connect(op, host)` 바인딩 시 `action`도 host allowlist 강제. `_Holder`는 TTL 만료 좀비 슬롯 자동 sweep(동시성 상한 오염 방지) (`specs/18`) |
+| **D-mcp-revalidate** | MCP `run_recipe`는 발행 시점에 각 step을 `parse_action`으로 **재검증**(저장 검증 단일 방어선 비의존)+`MCP_MAX_SEQUENCE_LEN` 상한, 전 step 통과 후에만 원자 발행. `action`/`run_recipe`는 정규화 모델(`model_dump()`) 발행(extra 밀반입 차단). `connect(op, host)` 바인딩 시 `action`도 host allowlist 강제. `connect(op, repo=repo)`는 host 생략 시 `repo.last_client_url(op)`에서 자동 유도(D-mcp-auto-host). `_Holder`는 TTL 만료 좀비 슬롯 자동 sweep(동시성 상한 오염 방지) (`specs/18`) |
 | **D-sqlite-busy** | SQLite 연결에 `PRAGMA busy_timeout=5000` — collect 직접쓰기+워커쓰기 동시 라이터 현실에서 락 경합 시 즉시 실패(SQLITE_BUSY) 대신 대기·재시도. `journal_mode=WAL`은 init 1회 (`specs/30`) |
 | **D-collected-utc** | `collected_at`이 naive로 들어오면 UTC-aware로 정규화(오프셋 일관, `Z`≡`+00:00`). 이미 tz-aware면 무가공 (`specs/20`·§4.2) |
 | **D-flag-normalize** | bool 플래그(`DISABLE_AUTH`·`DISABLE_TUNNEL`) 빈 문자열/None을 `False`로 정규화 — `.env`의 `ARACHNE_DISABLE_AUTH=`(값 없음)가 기동 크래시로 번지지 않도록 (`specs/05`) |
 | **D-client-crypto** | v2 로더 난수(client_id·task_id·JSONP 콜백명)는 `crypto.getRandomValues` 우선(미지원 폴백). 중복 주입 시 네트워크 부작용(자가 commands.js·폴링) 1회 가드 (`specs/50`) |
 | **D-tunnel-optin** | cloudflared quick tunnel은 **명시 opt-in**(`ENABLE_TUNNEL=1`, 기본 OFF=로컬 전용). 목적=임시 HTTPS·테스트. 우선순위 `PUBLIC_URL`(정적) > `ENABLE_TUNNEL`(임시) > disabled. `DISABLE_TUNNEL`은 kill-switch. **정상 서비스는 고정 HTTPS 인증서·인바운드 필요**(quick tunnel은 재시작마다 URL 변경) — 기동 시 경고 (`specs/21`·`specs/05`) |
+| **D-ratelimit** | **(v1.2.0)** `RateLimitMiddleware`가 전 엔드포인트에 고정 윈도(60s) 상한(기본 600/분) 강제. 키 우선순위 `op` 쿼리파라미터 > client IP(터널 뒤 IP 수렴 대비). 초과 시 429+`Retry-After`, `rate_limited` 카운터 (`specs/08 §7`) |
+| **D-retention** | **(v1.2.0)** `RETENTION_DAYS`(기본 `0`=무제한 보존, 자동삭제는 명시 opt-in). `N>0`이면 `received_at` 기준 `N`일 지난 `collections`을 기동 즉시+매일 자동 정리. 음수/파싱불가는 검증기가 `0`으로 안전 폴백. 수동 트리거 `POST /admin/retention/purge` (`specs/08 §3`) |
+| **D-metrics** | **(v1.2.0)** `GET /metrics`(공개)가 `TelemetryTracker` 카운터를 Prometheus 텍스트 노출 형식으로 재노출. 새 의존성 없이 직접 구성(카운터 6종+build_info만이라 과설계 불필요) (`specs/06`) |
 
 > 신설 스펙: `specs/05_config` · `06_observability` · `07_testing` · `08_security_legal` · `15_identity` · **`16_commands`(v2 커맨드)** · **`17_live_calibration`(액션 레시피 교정)** · **`18_mcp_agent_control`(에이전트 제어, Phase6)** · **`19_deployment_scaling`(운영 한계·확장 로드맵)** · **`21_tunnel`(공개 URL 터널)** · **`22_frame_extract`(iframe 페이지 제어 추출, v1.1.0)**.
 
@@ -158,6 +161,12 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 
 ## 6.1 잔존 설계 항목 (현 안전, 후속)
 > 현 구현은 안전하나 구조적 강화는 후속 과제. 회귀 방지 권고.
-- **MCP `action` host 강제:** op→host 매핑이 S1 계약(`connect(op)`)에 없어, host는 `connect(op, host)`로 **바인딩 시에만** allowlist 강제(D-mcp-revalidate). 완전 강제는 op→host 모델 확립 후(`specs/18`).
-- **읽기 인증·rate-limit:** 개방 비콘(`/api/v1/*.json`·`sync.js`)은 op 비밀성 의존(`specs/08 §7`, P1 로드맵).
-- **게이트 정밀화(권고):** `check_endpoint_auth`에 GET 포함·`pytest.raises` 정확 매칭·`ASGITransport+stored` 가짜green 적발(`specs/07`).
+- ✅ **MCP `action` host 자동 강제(D-mcp-auto-host, v1.2.0):** `connect(op, repo=repo)`로 host를 생략해도 op의 최근 `client_meta.url`(`repo.last_client_url`)에서 hostname을 자동 유도해 바인딩한다. 호출자가 host를 깜빡해도 allowlist가 무방비로 뚫리지 않는다(`specs/18`). host를 명시하면 그 값이 우선. repo도 host도 없으면 미바인딩(하위호환, S1 기본 계약만 적용). MCP 서버 등록(아래 D-mcp-fresh-lifespan)의 `connect` 도구 래퍼가 이 자동유도를 실제로 사용한다.
+- ✅ **MCP 세션 매니저 lifespan 재생성(D-mcp-fresh-lifespan, v1.2.0):** mcp SDK의 `StreamableHTTPSessionManager.run()`은 인스턴스당 평생 1회만 호출 가능 — `app`이 프로세스 내 모듈 싱글톤이라 lifespan이 여러 번(재시작·테스트) 돌 수 있으므로 `FastMCP` 서버는 **lifespan 기동마다 새로 생성**하고 `main.py:_MCP_STATE` dict로 "지금 살아있는" 인스턴스를 게이트(`_MCPGateMiddleware`)가 매 요청 조회한다. 모듈 싱글톤으로 뒀다가 두 번째 기동에서 `RuntimeError`로 죽는 것을 실측 후 수정(`specs/18 §2.1`).
+- ✅ **Rate-limit(v1.2.0, D-ratelimit):** `RateLimitMiddleware`가 전 엔드포인트에 고정 윈도(60s)
+  상한을 강제(기본 600/분, `op` 쿼리파라미터 우선 키 — 터널 뒤 IP 수렴 대비). `429`+`Retry-After`,
+  `rate_limited` 카운터(`/status`) (`specs/08 §7`).
+- **읽기 인증(설계 유지):** 개방 비콘(`/api/v1/*.json`·`sync.js`)은 자기 제출 확인·클라 동기화라는
+  정상 흐름이라 `require_admin`을 걸지 않고, op_id(96bit)·task_id(122bit) 엔트로피 + 위 rate-limit로
+  방어한다(의도된 설계, `specs/08 §7`). 더 강한 격리가 필요해지면 op 바운드 인가를 3차로.
+- ✅ **게이트 정밀화(v1.2.0, `scripts/verify.py`):** `check_endpoint_auth`가 이제 **GET도 스캔**(admin 전용 GET에서 `require_admin`이 실수로 빠져도 적발 — 공개 GET 채널은 `public_routes`에 명시 화이트리스트, `specs/08 §7`). `_is_pytest_raises_call`이 `pytest.raises`/`raises`만 정확 매칭(이름에 우연히 "raises"가 들어간 무관 컨텍스트매니저 오판정 제거). 신설 `check_no_asgitransport_stored_fakegreen`이 lifespan 미기동(`TestClient`/`LifespanManager` 없이 `ASGITransport`만 사용) 상태에서 `status == "stored"` 등가단언을 정적으로 적발(D1 함정, `specs/07`).
