@@ -12,7 +12,7 @@ JSON(환경변수 `TARGETS` 또는 `.env`). 1차 무UI — 정적 등록:
 ```json
 { "example.com": { "version": 3, "script": "return {title: document.title}", "actions": [{"type":"scroll","args":{"to":"bottom"}}] } }
 ```
-- 실타겟 예시(승인된 m.nate.com 랭킹)는 `docs/80_E2E_SCENARIOS.md` SCENARIO-5 참조.
+- 실타겟 예시(m.news.nate.com 최신뉴스)는 `tests/e2e`의 라이브 테스트(`-m live`) 참조.
 
 ## 북마크릿 (로더, 로직 0 — op 토큰만 박힘)
 ```js
@@ -48,6 +48,9 @@ v2 `loader.v2.js`(`ts/loader.ts` 단일 소스)는 신뢰 경계(컨트롤 서�
 - **중복 주입 가드:** 자가 `commands.js` 로드·폴링 부작용은 1회만(`__arachneV2Loaded`).
 - **`op` 보간 새니타이즈(D-op-sanitize):** v1 `/agent/loader.js?op=`는 서버가 `op`를 화이트리스트
   정규화 후 본문 삽입(`specs/15`) — 반사형 인젝션 차단.
+- **iframe 페이지 제어(D-frame, v1.1.0):** `frame_extract`/`frame_tour`는 **같은 출처** 상세만 iframe
+  로드(cross-origin 클라 즉시 거부 + 서버 422). `extractItems`를 iframe `contentDocument` root로 재사용.
+  최상위 문서 불변 → 로더/세션 비단절 (`specs/22`).
 
 ## install.html (무UI 원칙)
 - **최소 정적**: 북마크릿 드래그 안내 한 페이지. ❌ 디자인 시스템·프리미엄 UI 금지(골드플레이팅).

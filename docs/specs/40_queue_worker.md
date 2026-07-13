@@ -4,7 +4,7 @@
 **모듈:** `src/arachne/adapters/queue/memory_queue.py`, `src/arachne/main.py:background_queue_worker`
 **인터페이스:** `domain/interfaces.py:IIngestQueue`
 
-> ★ **이 모듈이 "이음새(seam)"다.** 부품 테스트만으론 검증 안 됨 — `docs/80_E2E_SCENARIOS.md`의 실행 시드로 증명.
+> ★ **이 모듈이 "이음새(seam)"다.** 부품 테스트만으론 검증 안 됨 — E2E 실행 시드(`tests/e2e`·`tests/integration`)로 증명.
 
 ---
 

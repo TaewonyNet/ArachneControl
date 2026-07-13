@@ -341,6 +341,10 @@ interface ActionSpec {
     fields?: string[];
     from_sel?: string | null;
     to_sel?: string | null;
+    url?: string;
+    wait_ms?: number;
+    urls?: string[];
+    dwell_ms?: number;
 }
 
 function handleControl(cmds: ControlCmd[]): void {
@@ -426,7 +430,120 @@ function executeAction(spec: ActionSpec): void {
         var items = extractItems(spec.selector, spec.fields || ["text", "href"]);
         markMatches(spec.selector);
         sendActionResult("extract", { count: matched, items: items.length, sample: items.slice(0, 40) });
+    } else if (a === "frame_extract" && spec.selector && spec.url) {
+        executeFrameExtract(spec);
+    } else if (a === "frame_tour" && spec.selector && spec.urls && spec.urls.length) {
+        executeFrameTour(spec);
     }
+}
+
+// 같은 출처 상세 URL들을 전면(전체화면) iframe 하나로 차례로 이동하며 각각 추출(specs/22 §5).
+// frame_extract의 가시적 다중페이지 순회판. 최상위 문서 미이동 → 로더/세션 비단절.
+// 사용자는 iframe이 화면 전체를 덮은 채 각 상세가 넘어가는 것을 본다.
+function executeFrameTour(spec: ActionSpec): void {
+    var urls = spec.urls || [];
+    var ifr = document.createElement("iframe");
+    // 전면 오버레이: 뷰포트 전체를 덮어 사용자가 iframe을 전체 페이지처럼 본다.
+    ifr.style.cssText = "position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:2147483647;border:0;margin:0;background:#fff;";
+    document.body.appendChild(ifr);
+    var results: Array<Record<string, unknown>> = [];
+    var idx = 0;
+    function cleanup(): void {
+        if (ifr.parentNode) { ifr.parentNode.removeChild(ifr); }
+    }
+    function next(): void {
+        if (idx >= urls.length) {
+            cleanup();
+            sendActionResult("frame_tour", {
+                ok: true, total: urls.length, done: results.length, results: results.slice(0, 40),
+            });
+            return;
+        }
+        var raw = urls[idx];
+        idx++;
+        var u: URL;
+        try {
+            u = new URL(raw, window.location.href);
+        } catch (e) {
+            results.push({ url: raw, ok: false, error: "invalid_url" });
+            next();
+            return;
+        }
+        if (u.origin !== window.location.origin) {
+            results.push({ url: u.href, ok: false, error: "cross_origin_blocked" });
+            next();
+            return;
+        }
+        var settled = false;
+        ifr.onload = function(): void {
+            if (settled) { return; }
+            try {
+                var doc = ifr.contentDocument;
+                if (!doc || doc.location.href === "about:blank") { return; }  // 실제 src 로드 대기
+                settled = true;
+                var items = extractItems(spec.selector as string, spec.fields || ["text"], doc);
+                results.push({ url: u.href, ok: true, count: items.length, items: items.slice(0, 8) });
+                setTimeout(next, spec.dwell_ms || 1500);   // dwell: 사용자가 이 상세를 보는 시간
+            } catch (e) {
+                settled = true;
+                results.push({ url: u.href, ok: false, error: String(e) });
+                setTimeout(next, 200);
+            }
+        };
+        ifr.src = u.href;   // iframe 내에서만 이동(최상위 문서 불변)
+        setTimeout(function(): void {
+            if (!settled) {
+                settled = true;
+                results.push({ url: u.href, ok: false, error: "timeout" });
+                next();
+            }
+        }, spec.wait_ms || 6000);
+    }
+    next();
+}
+
+// 같은 출처 상세 URL을 숨김 iframe으로 로드 → contentDocument에서 추출 → iframe 즉시 제거(specs/22).
+// 최상위 문서는 이동하지 않으므로 로더/교정 세션이 끊기지 않는다. cross-origin은 즉시 거부.
+function executeFrameExtract(spec: ActionSpec): void {
+    var targetUrl: URL;
+    try {
+        targetUrl = new URL(spec.url as string, window.location.href);
+    } catch (e) {
+        sendActionResult("frame_extract", { ok: false, error: "invalid_url" });
+        return;
+    }
+    if (targetUrl.origin !== window.location.origin) {
+        // 클라이언트 즉시 거부(서버 왕복 없이). SOP상 contentDocument 접근도 불가.
+        sendActionResult("frame_extract", { ok: false, error: "cross_origin_blocked", origin: targetUrl.origin });
+        return;
+    }
+    var ifr = document.createElement("iframe");
+    ifr.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:800px;height:600px;";
+    var done = false;
+    function finish(result: Record<string, unknown>): void {
+        if (done) { return; }
+        done = true;
+        if (ifr.parentNode) { ifr.parentNode.removeChild(ifr); }   // 1회성 — 즉시 제거
+        sendActionResult("frame_extract", result);
+    }
+    ifr.onload = function(): void {
+        try {
+            var doc = ifr.contentDocument;
+            // append 시 about:blank 초기 로드로 onload가 먼저 발화한다 —
+            // 실제 src 문서가 올 때까지 무시(못 오면 timeout이 처리).
+            if (!doc || doc.location.href === "about:blank") { return; }
+            // 기존 extractItems를 root=iframe doc으로 재사용(동일 추출 로직).
+            var items = extractItems(spec.selector as string, spec.fields || ["text", "href"], doc);
+            finish({ ok: true, url: targetUrl.href, count: items.length, items: items.slice(0, 40) });
+        } catch (e) {
+            finish({ ok: false, url: targetUrl.href, error: String(e) });
+        }
+    };
+    document.body.appendChild(ifr);
+    ifr.src = targetUrl.href;
+    setTimeout(function(): void {
+        finish({ ok: false, url: targetUrl.href, error: "timeout" });
+    }, spec.wait_ms || 6000);
 }
 
 function executeDrag(spec: ActionSpec): void {

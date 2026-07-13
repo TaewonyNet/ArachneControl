@@ -242,6 +242,7 @@ _UI_HTML = """<!DOCTYPE html>
         <div><label>동작</label>
           <select id="stAction" onchange="updateStepForm()">
             <option value="extract">📋 목록 가져오기 (추출)</option>
+            <option value="frame_extract">🪟 iframe 추출 (같은 출처 상세)</option>
             <option value="click">👆 클릭 (변형)</option>
             <option value="scroll">↕ 스크롤 (변형)</option>
             <option value="swipe">↔ 밀기/슬라이드 (변형)</option>
@@ -252,6 +253,8 @@ _UI_HTML = """<!DOCTYPE html>
         </div>
         <div><label id="stArgLabel">가져올 목록 셀렉터</label><input id="stArg" placeholder='li a[href*="/view/"]'></div>
         <div id="stArg2Wrap"><label id="stArg2Label">필드(쉼표)</label><input id="stArg2" placeholder="text,href"></div>
+        <div id="stArg3Wrap" style="display:none"><label id="stArg3Label">필드(쉼표)</label><input id="stArg3" placeholder="text"></div>
+        <div id="stArg4Wrap" style="display:none"><label id="stArg4Label">대기(ms)</label><input id="stArg4" placeholder="6000"></div>
         <button class="btn" id="addStepBtn" onclick="addStep()">단계 추가</button>
       </div>
       <div class="row" style="margin-top:10px">
@@ -584,6 +587,7 @@ function stopCalibPoll(){ if(_calibTimer){ clearInterval(_calibTimer); _calibTim
 // 동작 → 입력칸 설정(순수). show2=둘째칸 표시 여부. (단위테스트 대상)
 function stepFormSpec(action){
   if(action==='extract') return {l1:'가져올 목록 셀렉터', p1:'li a[href*="/view/"]', show2:true, l2:'필드(쉼표)', p2:'text,href'};
+  if(action==='frame_extract') return {l1:'대상 상세 URL(같은 출처)', p1:'https://site/detail/1', show2:true, l2:'셀렉터', p2:'.headline', show3:true, l3:'필드(쉼표)', p3:'text', show4:true, l4:'대기(ms)', p4:'6000'};
   if(action==='click'||action==='hover') return {l1:'대상 셀렉터', p1:'.more · #btn', show2:false};
   if(action==='scroll') return {l1:'어디까지 (bottom 또는 셀렉터)', p1:'bottom', show2:true, l2:'또는 픽셀(px)', p2:'800'};
   if(action==='swipe') return {l1:'슬라이드 컨테이너 셀렉터', p1:'#rail', show2:true, l2:'횟수', p2:'3'};
@@ -597,9 +601,14 @@ function updateStepForm(){
   $('stArgLabel').textContent=s.l1; $('stArg').placeholder=s.p1;
   $('stArg2Wrap').style.display=s.show2?'':'none';
   if(s.show2){ $('stArg2Label').textContent=s.l2; $('stArg2').placeholder=s.p2; }
+  $('stArg3Wrap').style.display=s.show3?'':'none';
+  if(s.show3){ $('stArg3Label').textContent=s.l3; $('stArg3').placeholder=s.p3; }
+  $('stArg4Wrap').style.display=s.show4?'':'none';
+  if(s.show4){ $('stArg4Label').textContent=s.l4; $('stArg4').placeholder=s.p4; }
 }
-function buildStep(action, arg, arg2){
+function buildStep(action, arg, arg2, arg3, arg4){
   if(action==='extract') return {action:'extract', selector:arg, fields:(arg2||'text,href').split(',').map(s=>s.trim()).filter(Boolean)};
+  if(action==='frame_extract') return {action:'frame_extract', url:arg, selector:arg2, fields:(arg3||'text').split(',').map(s=>s.trim()).filter(Boolean), wait_ms:parseInt(arg4||'6000',10)};
   if(action==='click' || action==='hover') return {action, selector:arg};
   if(action==='scroll') return arg ? {action:'scroll', to:arg} : {action:'scroll', by:parseInt(arg2||'800',10)};
   if(action==='swipe') return {action:'swipe', selector:arg, direction:'left', times:parseInt(arg2||'3',10)};
@@ -611,10 +620,12 @@ function addStep(){
   const action = $('stAction').value;
   const arg = ($('stArg').value || _lastPicked).trim();
   const arg2 = $('stArg2').value.trim();
-  const step = buildStep(action, arg, arg2);
+  const arg3 = $('stArg3').value.trim();
+  const arg4 = $('stArg4').value.trim();
+  const step = buildStep(action, arg, arg2, arg3, arg4);
   if(_editIdx>=0){ _steps[_editIdx]=step; _editIdx=-1; $('addStepBtn').textContent='단계 추가'; }
   else { _steps.push(step); }
-  $('stArg').value=''; $('stArg2').value='';
+  $('stArg').value=''; $('stArg2').value=''; $('stArg3').value=''; $('stArg4').value='';
   renderSteps();
 }
 function delStep(i){ _steps.splice(i,1); if(_editIdx===i){_editIdx=-1;$('addStepBtn').textContent='단계 추가';} renderSteps(); }
@@ -622,6 +633,7 @@ function moveStep(i,d){ const j=i+d; if(j<0||j>=_steps.length) return; const t=_
 function stepToForm(s){
   $('stAction').value=s.action;
   if(s.action==='extract'){ $('stArg').value=s.selector||''; $('stArg2').value=(s.fields||[]).join(','); }
+  else if(s.action==='frame_extract'){ $('stArg').value=s.url||''; $('stArg2').value=s.selector||''; $('stArg3').value=(s.fields||[]).join(','); $('stArg4').value=s.wait_ms!=null?String(s.wait_ms):''; }
   else if(s.action==='scroll'){ $('stArg').value=s.to||''; $('stArg2').value=s.by!=null?String(s.by):''; }
   else if(s.action==='swipe'){ $('stArg').value=s.selector||''; $('stArg2').value=s.times!=null?String(s.times):''; }
   else if(s.action==='wait'){ $('stArg').value=s.until||''; $('stArg2').value=s.ms!=null?String(s.ms):''; }

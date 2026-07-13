@@ -22,7 +22,7 @@
     {"id": "1.20", "module": "adapters/tunnel.py",              "critical": true},
     {"id": "1.21", "module": "config.py",                       "critical": true}
   ],
-  "golden_tests": ["GT-1", "GT-2", "GT-3", "GT-loss", "GT-seed", "GT-loader", "GT-register", "GT-correlate", "GT-E2E", "GT-E2E-v2", "GT-cors", "GT-cmd", "GT-dts", "GT-interp", "GT-build", "GT-siteid", "GT-sync", "GT-admin", "GT-pipe", "GT-rule", "GT-calib", "GT-action", "GT-recipe", "GT-https", "GT-tunnel", "GT-hardening", "GT-mcp", "GT-login", "GT-mcp-conc", "GT-ui-token", "GT-auth-token", "GT-no-hmac", "GT-tunnel-extract", "GT-tunnel-timeout", "GT-public-url-config", "GT-disable-tunnel", "GT-url-validation", "GT-tunnel-cleanup", "GT-tunnel-nonblocking", "GT-tunnel-webui", "GT-loader-baseurl"],
+  "golden_tests": ["GT-1", "GT-2", "GT-3", "GT-loss", "GT-seed", "GT-loader", "GT-register", "GT-correlate", "GT-E2E", "GT-E2E-v2", "GT-cors", "GT-cmd", "GT-dts", "GT-interp", "GT-build", "GT-siteid", "GT-sync", "GT-admin", "GT-pipe", "GT-rule", "GT-calib", "GT-action", "GT-recipe", "GT-https", "GT-tunnel", "GT-hardening", "GT-mcp", "GT-login", "GT-mcp-conc", "GT-ui-token", "GT-auth-token", "GT-no-hmac", "GT-tunnel-extract", "GT-tunnel-timeout", "GT-public-url-config", "GT-disable-tunnel", "GT-url-validation", "GT-tunnel-cleanup", "GT-tunnel-nonblocking", "GT-tunnel-webui", "GT-loader-baseurl", "GT-frame-same-origin", "GT-frame-cross-origin-block", "GT-frame-timeout", "GT-frame-session-alive", "GT-frame-recipe"],
   "public_routes": ["/api/v1/collect", "/agent/register"],
   "min_assert_count": 12
 }

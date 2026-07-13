@@ -26,5 +26,13 @@ src/arachne/client/ts/commands.d.ts
 .opencode/
 .archive/
 .omo/
+.omc/
 AGENTS.md
 agent_progress/
+
+# 내부 개발·프로세스 문서(공개 제외 — 방법론은 .archive/internal/docs에 보존)
+docs/01_REVIEW_PRIORITIES.md
+docs/60_PHASES.md
+docs/70_WORKING_AGREEMENT.md
+docs/80_E2E_SCENARIOS.md
+docs/90_SNIPPETS.md

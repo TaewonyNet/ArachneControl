@@ -5,6 +5,21 @@
 버전은 [유의적 버전(SemVer)](https://semver.org/lang/ko/) `MAJOR.MINOR.PATCH`를 사용합니다.
 - **MAJOR**: 비호환(breaking) 변경 · **MINOR**: 하위호환 기능 추가 · **PATCH**: 하위호환 버그 수정.
 
+## [1.1.0] - 2026-07-12
+
+**iframe 기반 페이지 제어 추출** — 목록→상세 이동형 사이트를 최상위 내비게이션 없이 순회 수집.
+
+### Added
+- **`frame_extract` 액션**: 같은 출처 상세 URL을 **숨김 iframe**으로 로드해 그 안에서 추출하고 iframe만 제거(terminal). 최상위 문서가 이동하지 않아 **로더/교정 세션이 끊기지 않는다**(`click` 실제 내비게이션이 로더를 언로드해 세션이 끊기던 문제 해소). cross-origin은 클라이언트 즉시 거부 + 서버 same-origin 방어(op의 최근 client_meta.url origin과 비교, 클라 우회 대비). (`docs/specs/22_frame_extract.md`)
+- **`frame_tour` 액션**: 같은 출처 상세 URL 여러 개를 **전면(전체화면) iframe 하나**로 차례로 이동하며 각각 추출(frame_extract의 가시적 다중페이지 순회판). 사용자는 iframe이 화면 전체를 덮은 채 각 상세가 넘어가는 것을 본다. 최상위 문서 불변 → 세션 비단절. 실측: 실 m.news.nate.com 최신뉴스 상위 10개를 북마크릿 1회로 전면 순회하며 본문 획득(10/10, 순회 후 connected=true).
+- WebUI 교정 탭에 `🪟 iframe 추출` 액션 옵션(url·셀렉터·필드·대기ms 입력).
+
+### Changed
+- `extractItems`(클라 추출 유틸)에 `root` 파라미터 추가 — iframe의 `contentDocument`를 추출 대상으로 지정(동일 추출 로직 재사용, 신규 로직 아님).
+
+### Security
+- frame_extract/frame_tour의 same-origin 강제를 **클라이언트+서버 이중 검증**. iframe append 시 about:blank 초기 로드로 발화하는 onload를 무시(실제 src 문서만 추출).
+
 ## [1.0.0] - 2026-06-21
 
 첫 안정 공개 릴리스 — **공개 API 안정화 선언**(SemVer 시작).
@@ -31,4 +46,5 @@
 - 완료 게이트 `scripts/verify.py`(pytest·ruff·mypy·bun·보안 AST). 라이선스 MIT.
 - 1차 목표는 내부·소규모 단일 노드. 단일 프로세스(인메모리 세션/큐) 한계는 의도된 경계이며 수평 확장은 인터페이스 교체로(`docs/specs/19_deployment_scaling.md`).
 
+[1.1.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.1.0
 [1.0.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.0.0

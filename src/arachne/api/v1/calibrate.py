@@ -12,6 +12,7 @@ import logging
 import re
 import secrets
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -20,12 +21,25 @@ from pydantic import BaseModel, ValidationError
 from arachne.adapters.session_registry import SESSIONS
 from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
 from arachne.api.deps import get_repo, require_admin
-from arachne.domain.actions import parse_action
+from arachne.domain.actions import FrameExtractAction, FrameTourAction, parse_action
 
 router = APIRouter()
 logger = logging.getLogger("arachne")
 
 _CB_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.]*$")
+
+_DEFAULT_PORT = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """URL → (scheme, host, port) origin 튜플. 기본 포트 정규화. 파싱 불가면 None."""
+    try:
+        p = urlparse(url)
+        if not p.scheme or not p.hostname:
+            return None
+        return (p.scheme, p.hostname, p.port or _DEFAULT_PORT.get(p.scheme, 0))
+    except Exception:
+        return None
 
 
 class TrialRequest(BaseModel):
@@ -125,12 +139,28 @@ async def get_session(
 async def enqueue_action(
     op: str = Query(...),
     body: dict[str, Any] = Body(...),
+    repo: SqliteCollectionRepository = Depends(get_repo),
 ) -> dict[str, Any]:
     """POST /agent/action?op= — 타입 액션 1개 투입(화이트리스트 검증, script 금지)."""
     try:
         validated = parse_action(body)
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=f"허용되지 않은 액션: {e}")
+    # frame_extract/frame_tour 서버측 same-origin 방어(specs/22 §6): op의 최근 client_meta.url
+    # origin과 다른 origin의 iframe 추출은 422로 거부(클라 검증 우회 대비 심층 방어). 최근 url을
+    # 모르면(수집 이력 없음) 통과 — 클라이언트 origin 검증에 맡긴다.
+    if isinstance(validated, (FrameExtractAction, FrameTourAction)):
+        ref = await repo.last_client_url(op)
+        ref_origin = _origin(ref) if ref else None
+        if ref_origin:
+            urls = [validated.url] if isinstance(validated, FrameExtractAction) else validated.urls
+            for u in urls:
+                uo = _origin(u)
+                if uo and uo != ref_origin:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"frame cross-origin 차단: {u} ≠ {ref} origin",
+                    )
     SESSIONS.enqueue(op, {"cmd": "action", "spec": validated.model_dump()})
     logger.info("[pipe] action 투입 op=%s action=%s", op, validated.action)
     return {"queued": True, "op": op, "action": validated.action}

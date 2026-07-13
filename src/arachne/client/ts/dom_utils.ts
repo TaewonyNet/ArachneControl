@@ -56,9 +56,12 @@ export function swipeVector(direction: string, distance: number): { dx: number; 
     };
 }
 
-export function extractItems(selector: string, fields: string[]): Item[] {
+// root 미지정 시 전역 document. frame_extract는 iframe의 contentDocument를 root로 넘겨
+// 동일 추출 로직을 그대로 재사용한다(신규 추출 로직 아님, specs/22).
+export function extractItems(selector: string, fields: string[], root?: Document | Element): Item[] {
     var results: Item[] = [];
-    var elements = document.querySelectorAll(selector);
+    var scope: Document | Element = root || document;
+    var elements = scope.querySelectorAll(selector);
     elements.forEach(function(el) {
         fields.forEach(function(field) {
             var value: string | null = null;

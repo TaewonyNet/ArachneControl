@@ -45,9 +45,12 @@
 | `wait` | `{ms?: int, until?: selector}` | 변형 |
 | `swipe` | `{selector, direction, times, distance?}` | 변형(슬라이딩 리스트/캐러셀 N회) |
 | `extract` | `{selector, fields[]}` | **추출(terminal)** |
+| `frame_extract` | `{url, selector, fields[], wait_ms?}` | **추출(terminal)** — 같은 출처 상세를 숨김 iframe으로(`specs/22`, v1.1.0) |
+| `frame_tour` | `{urls[], selector, fields[], dwell_ms?, wait_ms?}` | **추출(terminal)** — 전면 iframe 하나로 여러 상세 순차 순회(`specs/22`, v1.1.0) |
 
 - 단일 진실원 = Python Pydantic `Action` union(`domain/actions.py`) → 발행 전 `parse_action` 검증.
-- `script` 등 비-화이트리스트는 교정에서 **거부**(422, 경계). 허용 = `ALLOWED_ACTIONS`(7종).
+- `script` 등 비-화이트리스트는 교정에서 **거부**(422, 경계). 허용 = `ALLOWED_ACTIONS`(9종).
+- **`frame_extract`/`frame_tour`(iframe 페이지 제어)**: 최상위 문서 이동 없이 같은 출처 상세를 추출해 세션 비단절. cross-origin은 클라·서버 이중 거부(`specs/22`).
 
 ## 3. 행위 검증 (각 액션 실행 후 회신)
 

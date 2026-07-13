@@ -658,6 +658,30 @@ class SqliteCollectionRepository(ICollectionRepository):
         async with get_db_session_ctx(self.db_url) as conn:
             return await loop.run_in_executor(None, _run, conn)
 
+    async def last_client_url(self, op_id: str) -> str | None:
+        """op의 최근 수집 봉투 client_meta.url(없으면 None).
+
+        frame_extract 서버측 origin 검증용(specs/22 §6, 방어 심층화). 알 수 없으면 None을
+        반환해 서버는 통과시키고 클라이언트 검증에 맡긴다(known origin이 다를 때만 서버가 차단).
+        """
+        loop = asyncio.get_running_loop()
+
+        def _run(conn: sqlite3.Connection) -> str | None:
+            r = conn.execute(
+                "SELECT client_meta FROM collections WHERE op_id = ? ORDER BY id DESC LIMIT 1",
+                (op_id,),
+            ).fetchone()
+            if r is None or not r["client_meta"]:
+                return None
+            try:
+                url = json.loads(r["client_meta"]).get("url")
+                return str(url) if url else None
+            except Exception:
+                return None
+
+        async with get_db_session_ctx(self.db_url) as conn:
+            return await loop.run_in_executor(None, _run, conn)
+
     async def rename_operator(self, op_id: str, label: str) -> bool:
         """북마크릿(operator) 라벨 수정."""
         loop = asyncio.get_running_loop()

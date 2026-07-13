@@ -1,7 +1,7 @@
 # 00. 아키텍처 (전체 스펙)
 
 > 이 문서는 **단일 진실원의 최상위**. 전체 목표·비기능 요구(NFR)·컴포넌트 책임·최상위 Contract를 정의한다.
-> 모듈 상세는 `specs/NN_*.md`, 구현 순서는 `60_PHASES.md`.
+> 모듈 상세는 `specs/NN_*.md`.
 
 ---
 
@@ -12,7 +12,7 @@
 한 사이클 무손실 수집·적재·조회**(PoC를 실데이터로 검증).
 
 **성공의 정의(한 줄):** 발행 → 브라우저 실행 → 수집 전송(2단계) → 적재(stored) → 조회 일치가
-`docs/80_E2E_SCENARIOS.md`의 시드 시나리오로 자동 증명된다.
+E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다.
 
 ## 2. 비기능 요구 (NFR) — 내부·소규모 기준
 
@@ -122,7 +122,8 @@
 | **D-es2017** | 클라 컴파일 타깃 **ES2017**(대상 폰 전부 지원·async 네이티브). ES5 불요 |
 | **D-siteid** | merge 키 = **불투명 site_id 인덱스**(surrogate), 호스트네임은 가변 라벨. 자동매핑+수동발급. 리네임해도 데이터 불변 (`specs/16`) |
 | **D-sync** | 크로스 디바이스 = **서버 허브 + 쿠키(cursor) + localStorage(array) + date-delta pull** (`specs/16`) |
-| **D-actions** | **(Phase5)** 교정/수집 = **타입 액션 시퀀스(변형) → 추출** 레시피. 화이트리스트(`click/drag/scroll/hover/wait/swipe/extract`)만, `script` eval 금지(교정 경계). 단일소스 Pydantic (`specs/17`) |
+| **D-actions** | **(Phase5)** 교정/수집 = **타입 액션 시퀀스(변형) → 추출** 레시피. 화이트리스트(`click/drag/scroll/hover/wait/swipe/extract/frame_extract/frame_tour`)만, `script` eval 금지(교정 경계). 단일소스 Pydantic (`specs/17`·`specs/22`) |
+| **D-frame** | **(v1.1.0)** 목록→상세 이동형 사이트를 **같은 출처 iframe**으로 순회 추출(최상위 문서 불변 → 로더/세션 비단절). `frame_extract`(단일·숨김) / `frame_tour`(전면 iframe 하나로 다중 순차). cross-origin은 **클라(즉시 거부)+서버(op 최근 origin 대조 422)** 이중 방어. `extractItems`는 iframe `contentDocument`를 root로 재사용 (`specs/22`) |
 | **D-calib** | 라이브 제어 파이프 = op별 인메모리 세션(폴링·명령큐·결과). **어드민 교정창 활성 시에만 폴링**. 행위 검증(DOM 변화)으로 액션 성공 확인 (`specs/17`) |
 | **D-recipe** | 레시피 = `site_id` 귀속, **사이트당 N개**(같은 사이트도 추출 다름). op=세션/작성자(교정 1:1) |
 | **D-repo-mono** | `SqliteCollectionRepository` **단일 유지(분리 안 함)** — 내부 소규모라 분리 비용>이득. **재검토 트리거**: 다중 작성자·머지충돌·이해난이도 발생 시 |
@@ -146,7 +147,7 @@
 | **D-client-crypto** | v2 로더 난수(client_id·task_id·JSONP 콜백명)는 `crypto.getRandomValues` 우선(미지원 폴백). 중복 주입 시 네트워크 부작용(자가 commands.js·폴링) 1회 가드 (`specs/50`) |
 | **D-tunnel-optin** | cloudflared quick tunnel은 **명시 opt-in**(`ENABLE_TUNNEL=1`, 기본 OFF=로컬 전용). 목적=임시 HTTPS·테스트. 우선순위 `PUBLIC_URL`(정적) > `ENABLE_TUNNEL`(임시) > disabled. `DISABLE_TUNNEL`은 kill-switch. **정상 서비스는 고정 HTTPS 인증서·인바운드 필요**(quick tunnel은 재시작마다 URL 변경) — 기동 시 경고 (`specs/21`·`specs/05`) |
 
-> 신설 스펙: `specs/05_config` · `06_observability` · `07_testing` · `08_security_legal` · `15_identity` · **`16_commands`(v2 커맨드)** · **`17_live_calibration`(액션 레시피 교정)** · **`18_mcp_agent_control`(에이전트 제어, Phase6)** · **`19_deployment_scaling`(운영 한계·확장 로드맵)**. 리뷰·우선순위는 `docs/01_REVIEW_PRIORITIES.md`.
+> 신설 스펙: `specs/05_config` · `06_observability` · `07_testing` · `08_security_legal` · `15_identity` · **`16_commands`(v2 커맨드)** · **`17_live_calibration`(액션 레시피 교정)** · **`18_mcp_agent_control`(에이전트 제어, Phase6)** · **`19_deployment_scaling`(운영 한계·확장 로드맵)** · **`21_tunnel`(공개 URL 터널)** · **`22_frame_extract`(iframe 페이지 제어 추출, v1.1.0)**.
 
 ## 6. 이음새 부채 (해소 완료 — 이력)
 > 아래 4종은 본 스펙이 요구하던 to-be이며 **모두 해소됐다**(게이트로 상시 보증).

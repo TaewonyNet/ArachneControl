@@ -68,6 +68,37 @@ class ExtractAction(BaseModel):
     fields: list[str]
 
 
+class FrameExtractAction(BaseModel):
+    """같은 출처 상세 URL을 숨김 iframe으로 로드 후 추출(terminal). 최상위 문서는 이동하지 않는다.
+
+    목록→상세 이동형 사이트에서 `click` 실제 내비게이션이 로더를 언로드해 교정 세션이
+    끊기는 문제(specs/22)를 회피한다. `url`은 절대 URL이며, 클라이언트/서버 양쪽에서
+    `window.location.origin`(op의 최근 client_meta.url origin)과 일치하는지 검증한다.
+    """
+
+    action: Literal["frame_extract"]
+    url: str                      # 절대 URL. origin이 다르면 클라·서버 양쪽에서 거부.
+    selector: str
+    fields: list[str]
+    wait_ms: int = 6000            # iframe load 타임아웃(ms)
+
+
+class FrameTourAction(BaseModel):
+    """같은 출처 상세 URL 여러 개를 **전면(전체화면) iframe 하나**로 차례로 이동하며 각각 추출(terminal).
+
+    `frame_extract`(단일·숨김)의 가시적 다중페이지 순회 버전(specs/22 §5). 최상위 문서는 이동하지
+    않으므로 로더/교정 세션이 끊기지 않고, 사용자는 전면 iframe에서 각 상세가 넘어가는 것을 본다.
+    모든 url은 클라·서버 양쪽에서 op의 현재 origin과 일치하는지 검증한다.
+    """
+
+    action: Literal["frame_tour"]
+    urls: list[str]                # 순회할 절대 URL들(각각 origin 검증)
+    selector: str                  # 각 상세에서 추출할 셀렉터
+    fields: list[str]
+    dwell_ms: int = 1500           # 각 상세를 보여주는 시간(전면 iframe)
+    wait_ms: int = 6000            # 각 iframe load 타임아웃(ms)
+
+
 # 판별 유니온 — action 필드로 discriminator
 Action = Annotated[
     Union[
@@ -78,6 +109,8 @@ Action = Annotated[
         WaitAction,
         SwipeAction,
         ExtractAction,
+        FrameExtractAction,
+        FrameTourAction,
     ],
     Field(discriminator="action"),
 ]
@@ -89,11 +122,14 @@ class _ActionParser(BaseModel):
 
 def parse_action(data: dict[str, Any]) -> (
     ClickAction | DragAction | ScrollAction | HoverAction | WaitAction
-    | SwipeAction | ExtractAction
+    | SwipeAction | ExtractAction | FrameExtractAction | FrameTourAction
 ):
     """dict → 검증된 Action 인스턴스. 비-화이트리스트(script 등)는 ValidationError."""
     return _ActionParser(root=data).root  # type: ignore[arg-type,return-value]
 
 
 # 교정에서 허용되는 액션명(경계 명문화)
-ALLOWED_ACTIONS = frozenset({"click", "drag", "scroll", "hover", "wait", "swipe", "extract"})
+ALLOWED_ACTIONS = frozenset({
+    "click", "drag", "scroll", "hover", "wait", "swipe", "extract",
+    "frame_extract", "frame_tour",
+})

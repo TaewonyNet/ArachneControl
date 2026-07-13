@@ -2,7 +2,7 @@
 
 > Arachne를 **설치 → 테스트 → 빌드 → 기동 → 한 사이클 검증**까지 실행하는 실무 매뉴얼.
 > 모든 명령은 이 디렉터리(`ArachneControl/`) 기준. 툴체인은 **uv 전용**(OS 무관, 재현성).
-> 여기 적힌 명령은 실서버·실 네이트로 동작 확인된 것들이다(VERSION 1.0.0).
+> 여기 적힌 명령은 실서버·실 네이트로 동작 확인된 것들이다(VERSION 1.1.0).
 
 ---
 
@@ -129,13 +129,24 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
 
 `/ui` → **교정** 탭(북마크릿 행의 "교정"). 변형 액션 시퀀스 → 추출 레시피를 만든다.
 1. 대상 페이지에서 북마크릿 클릭 → **🟢 연결됨**(어드민 교정창 떠 있는 동안만 폴링).
-2. **액션 타임라인**에 단계 추가 — `click`·`scroll`·`hover`·`wait`·`drag`·`swipe`(변형) → `extract`(목록).
+2. **액션 타임라인**에 단계 추가 — `click`·`scroll`·`hover`·`wait`·`drag`·`swipe`(변형) → `extract`(목록)
+   또는 **`🪟 iframe 추출`**(`frame_extract`, 같은 출처 상세 URL).
    - 셀렉터는 **셀렉터 픽**(페이지 요소 클릭 → 패턴 자동) 또는 직접 입력.
 3. 단계마다 **[테스트]** → 그 액션만 실행, **행위 검증**(요소 수·DOM 변화 등) 표시.
 4. **[전체 재생]** → 변형 시퀀스 끝까지 → **추출 목록 미리보기**.
 5. **[레시피 저장]**(이름+호스트) → `site_id`에 귀속, **사이트당 여러 개**.
 
-보안 경계: 교정 액션은 **화이트리스트만**(`click/drag/scroll/hover/wait/swipe/extract`),
+### 🪟 iframe 페이지 제어 추출 (v1.1.0 — 목록→상세 이동형 사이트)
+목록에서 상세로 **실제 이동(click)** 하면 최상위 문서가 바뀌며 로더가 언로드돼 **교정 세션이 끊긴다.**
+`frame_extract`/`frame_tour`는 **같은 출처 상세 URL을 iframe으로 로드**해 그 안에서 추출하므로 최상위
+문서는 그대로다(세션 비단절). cross-origin은 클라·서버 양쪽에서 거부.
+- **`frame_extract`**: 상세 URL 1개를 숨김 iframe으로 로드·추출·즉시 제거. WebUI 드롭다운 `🪟 iframe 추출`.
+- **`frame_tour`**: 상세 URL 여러 개를 **전면(전체화면) iframe 하나**로 차례 이동하며 각각 추출
+  (`POST /agent/action`, `{"action":"frame_tour","urls":[…],"selector":"h1","fields":["text"],"dwell_ms":…}`).
+  실측: 북마크릿 1회로 실 m.news.nate.com 최신뉴스 상위 10개를 전면 순회하며 본문 획득(`tests/e2e/test_live_nate_bookmarklet.py`, `-m live`).
+- 상세: [`docs/specs/22_frame_extract.md`](specs/22_frame_extract.md).
+
+보안 경계: 교정 액션은 **화이트리스트만**(`click/drag/scroll/hover/wait/swipe/extract/frame_extract/frame_tour`),
 `script`(eval) 금지. MCP `run_recipe`도 발행 시점에 각 step을 이 화이트리스트로 **재검증**한다.
 
 ---
@@ -362,5 +373,5 @@ curl -s $B/agent/operators -H "X-Admin-Token: $T"
 ## 8. 참조
 - 전체 구조·결정: `docs/00_ARCHITECTURE.md`
 - v2 커맨드 계약: `docs/specs/16_commands.md`
-- 테스트 정책: `docs/specs/07_testing.md` · E2E 시나리오: `docs/80_E2E_SCENARIOS.md`
-- Phase 현황: `docs/60_PHASES.md`
+- 테스트 정책: `docs/specs/07_testing.md` · E2E 시나리오: `tests/e2e`·`tests/integration`
+- 변경 이력: `CHANGELOG.md`

@@ -1,7 +1,7 @@
 # 07. Testing Harness — 테스트 하네스 계약
 
 **책임:** 유닛 + 통합/E2E를 결정적으로 돌리는 픽스처·관례. **이음새(worker) 검증을 보장.**
-**해소:** 리뷰 D1·D2·D8·A5. 방침은 `docs/70_WORKING_AGREEMENT.md`.
+**해소:** 리뷰 D1·D2·D8·A5. 기여 방침은 `CONTRIBUTING.md`.
 
 > ★ 핵심 결함(D1): 현 통합테스트가 `ASGITransport(app=app)`만 써서 **lifespan 미기동 → worker 미동작 → 가짜green**. 본 스펙이 이를 금지·교정한다.
 
@@ -64,4 +64,4 @@ with TestClient(app) as c:           # ← lifespan 기동(worker 동작)
 - ❌ lifespan 없이 합류 단언 ❌ `assert True`/항상통과 ❌ 외부 네트워크 의존(`live` 제외) ❌ 테스트 간 DB 누수.
 
 ## Golden Test 매핑
-- 본 하네스가 GT-seed/GT-E2E/GT-real을 *실제로 합류 검증*하도록 보장. (`docs/80_E2E_SCENARIOS.md`)
+- 본 하네스가 GT-seed/GT-E2E/GT-real을 *실제로 합류 검증*하도록 보장(`tests/e2e`·`tests/integration`).

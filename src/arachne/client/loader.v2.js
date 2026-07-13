@@ -39,9 +39,10 @@ function swipeVector(direction, distance) {
     dy: direction === "up" ? distance : direction === "down" ? -distance : 0
   };
 }
-function extractItems(selector, fields) {
+function extractItems(selector, fields, root) {
   var results = [];
-  var elements = document.querySelectorAll(selector);
+  var scope = root || document;
+  var elements = scope.querySelectorAll(selector);
   elements.forEach(function(el) {
     fields.forEach(function(field) {
       var value = null;
@@ -370,7 +371,123 @@ function executeAction(spec) {
     var items = extractItems(spec.selector, spec.fields || ["text", "href"]);
     markMatches(spec.selector);
     sendActionResult("extract", { count: matched, items: items.length, sample: items.slice(0, 40) });
+  } else if (a === "frame_extract" && spec.selector && spec.url) {
+    executeFrameExtract(spec);
+  } else if (a === "frame_tour" && spec.selector && spec.urls && spec.urls.length) {
+    executeFrameTour(spec);
   }
+}
+function executeFrameTour(spec) {
+  var urls = spec.urls || [];
+  var ifr = document.createElement("iframe");
+  ifr.style.cssText = "position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:2147483647;border:0;margin:0;background:#fff;";
+  document.body.appendChild(ifr);
+  var results = [];
+  var idx = 0;
+  function cleanup() {
+    if (ifr.parentNode) {
+      ifr.parentNode.removeChild(ifr);
+    }
+  }
+  function next() {
+    if (idx >= urls.length) {
+      cleanup();
+      sendActionResult("frame_tour", {
+        ok: true,
+        total: urls.length,
+        done: results.length,
+        results: results.slice(0, 40)
+      });
+      return;
+    }
+    var raw = urls[idx];
+    idx++;
+    var u;
+    try {
+      u = new URL(raw, window.location.href);
+    } catch (e) {
+      results.push({ url: raw, ok: false, error: "invalid_url" });
+      next();
+      return;
+    }
+    if (u.origin !== window.location.origin) {
+      results.push({ url: u.href, ok: false, error: "cross_origin_blocked" });
+      next();
+      return;
+    }
+    var settled = false;
+    ifr.onload = function() {
+      if (settled) {
+        return;
+      }
+      try {
+        var doc = ifr.contentDocument;
+        if (!doc || doc.location.href === "about:blank") {
+          return;
+        }
+        settled = true;
+        var items = extractItems(spec.selector, spec.fields || ["text"], doc);
+        results.push({ url: u.href, ok: true, count: items.length, items: items.slice(0, 8) });
+        setTimeout(next, spec.dwell_ms || 1500);
+      } catch (e) {
+        settled = true;
+        results.push({ url: u.href, ok: false, error: String(e) });
+        setTimeout(next, 200);
+      }
+    };
+    ifr.src = u.href;
+    setTimeout(function() {
+      if (!settled) {
+        settled = true;
+        results.push({ url: u.href, ok: false, error: "timeout" });
+        next();
+      }
+    }, spec.wait_ms || 6000);
+  }
+  next();
+}
+function executeFrameExtract(spec) {
+  var targetUrl;
+  try {
+    targetUrl = new URL(spec.url, window.location.href);
+  } catch (e) {
+    sendActionResult("frame_extract", { ok: false, error: "invalid_url" });
+    return;
+  }
+  if (targetUrl.origin !== window.location.origin) {
+    sendActionResult("frame_extract", { ok: false, error: "cross_origin_blocked", origin: targetUrl.origin });
+    return;
+  }
+  var ifr = document.createElement("iframe");
+  ifr.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:800px;height:600px;";
+  var done = false;
+  function finish(result) {
+    if (done) {
+      return;
+    }
+    done = true;
+    if (ifr.parentNode) {
+      ifr.parentNode.removeChild(ifr);
+    }
+    sendActionResult("frame_extract", result);
+  }
+  ifr.onload = function() {
+    try {
+      var doc = ifr.contentDocument;
+      if (!doc || doc.location.href === "about:blank") {
+        return;
+      }
+      var items = extractItems(spec.selector, spec.fields || ["text", "href"], doc);
+      finish({ ok: true, url: targetUrl.href, count: items.length, items: items.slice(0, 40) });
+    } catch (e) {
+      finish({ ok: false, url: targetUrl.href, error: String(e) });
+    }
+  };
+  document.body.appendChild(ifr);
+  ifr.src = targetUrl.href;
+  setTimeout(function() {
+    finish({ ok: false, url: targetUrl.href, error: "timeout" });
+  }, spec.wait_ms || 6000);
 }
 function executeDrag(spec) {
   var from = spec.from_sel ? document.querySelector(spec.from_sel) : null;

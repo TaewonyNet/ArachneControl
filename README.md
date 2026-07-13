@@ -24,6 +24,9 @@
   발행해 통일 제어. 북마크릿 불변·서버만 갱신. 단일 소스 Pydantic → TS 타입 자동생성(ES2017, Node 무의존).
 - **클릭만으로 수집 레시피 작성(라이브 교정)** — `/ui`에서 페이지 요소를 클릭하면 셀렉터 자동 생성,
   변형 액션 시퀀스(`click·drag·scroll·hover·wait·swipe`) → `extract` 레시피를 저장. `script` eval 금지(화이트리스트 경계).
+- **iframe 페이지 제어 추출(v1.1.0)** — 목록→상세 이동형 사이트를 **최상위 내비게이션 없이** 순회 수집.
+  `frame_extract`(같은 출처 상세를 숨김 iframe으로 추출)·`frame_tour`(전면 iframe 하나로 여러 상세를
+  차례로 이동하며 추출) → 로더/세션 비단절. cross-origin은 클라·서버 이중 거부.
 - **무손실 적재** — 수신 즉시 write-ahead(동기 커밋 후 202) + `(task_id, stage)` 멱등 + 워커 전이.
   **재시작/크래시 후 기동 시 자동 복구**(정체분 무인개입 stored 전이).
 - **MCP 에이전트 제어** — 라이브 파이프를 MCP 도구로 노출(host allowlist·동시성·rate·TTL 가드).
@@ -109,8 +112,7 @@ ENABLE_TUNNEL=1 DB_URL="sqlite:////tmp/arachne.db" ARACHNE_PORT=8000 \
 |---|---|
 | **[`docs/95_MANUAL.md`](docs/95_MANUAL.md)** | **★ 운영·테스트 매뉴얼 — 모든 실행 명령의 단일 출처** |
 | [`docs/00_ARCHITECTURE.md`](docs/00_ARCHITECTURE.md) | 목표·NFR·컴포넌트·최상위 Contract·결정(D-id) |
-| [`docs/specs/`](docs/specs) | 모듈별 상세 스펙(설정·관측성·테스트·보안·식별·커맨드·교정·MCP·터널·저장·큐·클라) |
-| [`docs/60_PHASES.md`](docs/60_PHASES.md) · [`docs/80_E2E_SCENARIOS.md`](docs/80_E2E_SCENARIOS.md) | Phase 체크리스트 · E2E 시나리오 |
+| [`docs/specs/`](docs/specs) | 모듈별 상세 스펙(설정·관측성·테스트·보안·식별·커맨드·교정·MCP·터널·저장·큐·클라·**iframe 페이지 제어(22)**) |
 
 ## 개발
 

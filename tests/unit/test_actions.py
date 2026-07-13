@@ -55,10 +55,33 @@ def test_reject_script_and_unknown_GT_action():
     with pytest.raises(ValidationError):
         parse_action({"action": "navigate", "url": "http://x"})
     assert "script" not in ALLOWED_ACTIONS
-    assert ALLOWED_ACTIONS == {"click", "drag", "scroll", "hover", "wait", "swipe", "extract"}
+    assert ALLOWED_ACTIONS == {
+        "click", "drag", "scroll", "hover", "wait", "swipe", "extract",
+        "frame_extract", "frame_tour",
+    }
 
 
 def test_extract_requires_fields_GT_action():
     """GT-action: extract는 selector·fields 필수."""
     with pytest.raises(ValidationError):
         parse_action({"action": "extract", "selector": "li a"})  # fields 누락
+
+
+def test_frame_extract_action_GT_action():
+    """GT-action: frame_extract는 url·selector·fields 필수 + wait_ms 기본 6000."""
+    fe = parse_action({"action": "frame_extract", "url": "https://ex.com/d/1",
+                       "selector": ".item", "fields": ["text"]})
+    assert fe.action == "frame_extract" and fe.url == "https://ex.com/d/1"
+    assert fe.selector == ".item" and fe.wait_ms == 6000
+    with pytest.raises(ValidationError):
+        parse_action({"action": "frame_extract", "selector": ".x", "fields": ["text"]})  # url 누락
+
+
+def test_frame_tour_action_GT_action():
+    """GT-action: frame_tour는 urls[]·selector·fields 필수 + dwell_ms/wait_ms 기본값."""
+    ft = parse_action({"action": "frame_tour", "urls": ["https://ex.com/a", "https://ex.com/b"],
+                       "selector": "h1", "fields": ["text"]})
+    assert ft.action == "frame_tour" and ft.urls == ["https://ex.com/a", "https://ex.com/b"]
+    assert ft.selector == "h1" and ft.dwell_ms == 1500 and ft.wait_ms == 6000
+    with pytest.raises(ValidationError):
+        parse_action({"action": "frame_tour", "selector": "h1", "fields": ["text"]})  # urls 누락

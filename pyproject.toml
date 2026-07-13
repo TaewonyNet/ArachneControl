@@ -1,8 +1,8 @@
 [project]
 name = "arachne"
 # 버전 정책: 유의적 버전(SemVer) MAJOR.MINOR.PATCH. 단일 진실원은 루트 `VERSION` 파일.
-# 1.0.0 = 첫 안정 공개(공개 API 안정화 선언).
-version = "1.0.0"
+# 1.0.0 = 첫 안정 공개. 1.1.0 = iframe 페이지 제어 추출(frame_extract·frame_tour) 추가.
+version = "1.1.0"
 description = "Browser-session based dynamic control data collection system"
 readme = "README.md"
 requires-python = ">=3.10"
