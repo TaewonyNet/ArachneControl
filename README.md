@@ -81,6 +81,9 @@ DB_URL="sqlite:////tmp/arachne.db" uv run uvicorn arachne.main:app --app-dir src
 # → 콘솔의 🔑 접속 URL(토큰 포함)을 클릭 → http://127.0.0.1:8000/ui
 ```
 
+> uv 없이 pip만 쓰려면 `pip install -r requirements.txt`(런타임 전용, 버전 단일 진실원은
+> `pyproject.toml`)로 대체 가능. PostgreSQL/MCP 등 옵션 기능은 `requirements.txt` 안내 주석 참조.
+
 WebUI 탭: **현황 · 북마크릿 · 교정(액션 레시피) · 사이트 · 데이터 · 로그.**
 흐름: 북마크릿 생성 → 대상 페이지에서 클릭 → **교정** 탭에서 액션+추출 레시피 작성·저장 →
 자동 수집 → 데이터 확인. 북마크릿은 한 번만 등록하면 영구 사용.

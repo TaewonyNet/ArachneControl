@@ -1,7 +1,11 @@
+# pip 대체 설치 경로(런타임 전용). 권장 경로는 uv(`uv sync`, README 참조) —
+# 버전의 단일 진실원은 pyproject.toml이며 이 파일은 그와 수동 동기화된다.
 fastapi>=0.111.0
 pydantic>=2.7.0
 pydantic-settings>=2.2.0
 uvicorn[standard]>=0.30.0
 python-dotenv>=1.0.1
-pytest>=8.2.0
-pytest-asyncio>=0.23.0
+
+# 옵션 기능은 extras로 별도 설치(pip 사용 시 pyproject.toml의 optional-dependencies 참조):
+#   pip install asyncpg>=0.31.0   # PostgreSQL 백엔드(DB_URL=postgresql://...)
+#   pip install mcp>=1.28.0       # MCP 에이전트 제어 서버(ENABLE_MCP=1)
