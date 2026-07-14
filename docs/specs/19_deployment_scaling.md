@@ -18,7 +18,7 @@
 | **인메모리 라이브 세션** | `SESSIONS`(`session_registry.py`) | 재시작 시 **교정 파이프 상태 소실**(수집 데이터는 무손실 보존) | §2 Redis |
 | **인메모리 인제스트 큐** | `InMemoryQueue`(`memory_queue.py`) | 재시작 시 인플라이트 큐 소실 → `reprocess_received()`로 복구 | §2 durable MQ |
 | **SPOF** | 단일 워커 | 프로세스 다운 = 전 서비스 다운 | §2 + 오케스트레이터 재기동 |
-| **SQLite 단일 노드** | `specs/30` | 다중 호스트 공유 불가, 쓰기 직렬화 | `specs/30` 옵션 Postgres |
+| **SQLite 단일 노드**(기본) | `specs/30` | 다중 호스트 공유 불가, 쓰기 직렬화 | ✅ `specs/30` 옵션 PostgreSQL(v1.2.0, `arachne[postgres]`) — 이미 사용 가능 |
 
 **불변식(한계 하에서도 보장):** 수신된 수집은 §00 §4.3 write-ahead로 **무손실**. 한계는
 "라이브 제어 상태의 휘발성"과 "수평 확장 불가"이지 **데이터 유실이 아니다**.
@@ -31,16 +31,21 @@
 |---|---|---|---|
 | 라이브 세션 | **Redis**(op별 상태 + pub/sub 명령 전달) | `SessionRegistry` 인터페이스화 | 레플리카 ≥2 필요 시 |
 | 인제스트 큐 | **durable MQ**(Redis Stream/RabbitMQ) | `IIngestQueue` | 처리량·내구성 요구 시 |
-| 스토어 | **PostgreSQL**(JSONB) | `ICollectionRepository`(`specs/30`) | 다중 노드·쓰기 볼륨 시 |
+| ✅ 스토어 | **PostgreSQL**(v1.2.0 구현됨 — TEXT 컬럼, JSONB 아님. 이유는 `specs/30` §설계 결정 참조) | `ICollectionRepository`(`specs/30`) | 다중 노드·쓰기 볼륨 시 opt-in |
 
 - 외부화 전까지는 **§1 한계를 README·기동 로그에 명시**해 기대치를 정렬한다.
 - 세션/큐를 외부화하면 `00 §4.4`의 `--workers 1` 제약이 풀린다(그 전까지 강제 유지).
 
 ## 3. 그레이스풀 드레인 (종료 시 churn 감소)
 
-- 현재 lifespan은 종료 시 워커를 **즉시 cancel**(`main.py`) → 인플라이트 큐는 reprocess로만 복구.
-- to-be: 종료 신호 시 **publish 중단 → 큐 드레인(유계 타임아웃) → 워커 cancel** 순서. 데이터 정합성은
-  이미 보장되므로 이는 **불필요 재처리 감소**가 목적(필수 아님, 운영 품질).
+- ✅ **(v1.2.1, D-worker-safe-cancel)** lifespan 종료는 더 이상 워커를 무조건 즉시 cancel하지
+  않는다 — 워커가 DB 작업 중(`run_in_executor` in-flight)이면 `asyncio.Event`로 감지해
+  **안전한 지점(큐 대기 중)으로 돌아올 때까지 최대 5s 대기한 뒤에만** cancel한다. 이는 원래
+  단순 "재처리 감소"가 목적이었던 이 절의 to-be보다 더 근본적인 이유(취소-DB작업 경합
+  세그폴트 재현·확인 후 수정)로 먼저 구현됐다 — `specs/40` 참조.
+- 남은 to-be(운영 품질, 필수 아님): 종료 신호 시 **publish 자체를 먼저 중단**해 신규 인입을
+  막은 뒤 드레인하는 것 — 현재는 in-flight 1건만 안전하게 기다리고, 큐에 쌓인 나머지는
+  여전히 reprocess로 복구(데이터 정합성은 이미 보장되므로 유실은 아님).
 
 ## 4. 스키마 마이그레이션 (현 try/except → 버전드)
 
@@ -52,7 +57,8 @@
 ## 5. 버전 단일화 (드리프트 제거)
 
 - `/status`의 version은 **`VERSION` 파일을 읽어** 노출(하드코딩 금지). `_read_version`(`specs/06`)
-  단일 헬퍼. `pyproject` version도 `VERSION`과 정합(현 `1.0.0`).
+  단일 헬퍼. `pyproject` version도 `VERSION`과 정합(단일 진실원 = `VERSION` 파일, 값 자체는
+  릴리스마다 바뀌므로 여기 하드코딩하지 않는다 — 현재값은 루트 `VERSION` 파일 참조).
 
 ## 6. 공개 URL 접근 한계
 

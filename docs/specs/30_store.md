@@ -12,7 +12,7 @@ class ICollectionRepository(ABC):
     async def get(self, task_id: str) -> list[CollectionRecord]: ...   # ★ read model(status 포함)
     async def stats(self) -> dict[str, int]: ...
 ```
-- ★ `get`은 **`CollectionRecord`**(envelope + `status`·`received_at`·`processed_at`·`orphan`)를 반환한다(`00_ARCHITECTURE §4.2`, D-readmodel). 조회 API의 status 노출 근거. *현 반환형(envelope만) → 확장 대상(P0)*.
+- ★ `get`은 **`CollectionRecord`**(envelope + `status`·`received_at`·`processed_at`)를 반환한다(`00_ARCHITECTURE §4.2`, D-readmodel). 조회 API의 status 노출 근거. `orphan` 필드는 폐기됐다(D-taskid — task_id는 1회성·미영속, orphan 판정 없음).
 - `upsert(status="stored")` 시 `processed_at` 기록.
 
 ## 스키마 (collections)

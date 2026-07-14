@@ -44,7 +44,7 @@ _aaq.push({ "task_id": "...", "target": "example.com", ... });   // 동일 TaskP
 
 ## 상태 관리
 - **무상태.** task 발행만 하고 서버에 세션/쿠키 저장 안 함(Zero-Footprint).
-- `published` 카운터 증가는 **수집 단계가 아니라 발행 시** 한다 — *현 코드 점검 필요*(현재 collect에서 published 증가 → 의미 모호. 발행 카운터는 command에서).
+- `published` 카운터 증가는 **수집 단계가 아니라 발행 시** 한다 — `command.py`(payload/payload.js 발행 시)에서만 증가, `collect.py`는 증가시키지 않는다(D-counter, `specs/06`).
 
 ## Negative (하지 말 것)
 - ❌ 미등록 타겟에 임의 스크립트 발행(화이트리스트 우회) 금지.

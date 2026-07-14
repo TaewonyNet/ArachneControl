@@ -14,8 +14,8 @@
 | `ADMIN_TOKEN` | str | `""` | 관리 인증 토큰(`specs/08 §5`). 빈 값이면 기동 시 자동 생성(secure-by-default). **DISABLE_AUTH보다 우선** |
 | `DISABLE_AUTH` | bool | `False` | 무인증 명시 opt-out(`ARACHNE_DISABLE_AUTH`). 빈 문자열/None은 `False`로 정규화(D-flag-normalize) |
 | ~~`HMAC_SECRET`~~ | — | — | **제거됨**(D-hmac-drop, `specs/08 §6`). 死코드라 삭제 — 무결성 필요 시 실구현으로 재도입 |
-| `LOG_LEVEL` | str | `INFO` | 로깅 레벨(`specs/06`) — *추가 필요* |
-| `RATE_LIMIT_RPS` | float | `1.0` | 실타겟 수집 속도 상한(`specs/08`) — *추가 필요* |
+| `LOG_LEVEL` | str | `INFO` | 로깅 레벨(`specs/06`) — *미구현, 로드맵*. 현재는 `main.py`가 INFO 고정 |
+| `RATE_LIMIT_RPS` | float | `1.0` | *미구현, 로드맵.* 실타겟(외부 사이트) 수집 시 예의 있는 크롤 속도 상한 — 아래 `RATE_LIMIT_ENABLED`/`RATE_LIMIT_PER_MINUTE`(이미 구현된, 우리 API 자체의 분당 요청 상한)와는 **다른 개념**(`specs/08 §7`) |
 | `PUBLIC_URL` | str | `""` | 사용자 지정 공개 도메인(`https://` 포함). 설정 시 터널 무시(최우선). **정상 서비스 권장.** (`specs/21`) |
 | `ENABLE_TUNNEL` | bool | `False` | `True`면 cloudflared **임시** quick tunnel opt-in(테스트·HTTPS 구성용, 기본 OFF). 빈값→False. (`specs/21`) |
 | `DISABLE_TUNNEL` | bool | `False` | kill-switch — `True`면 `ENABLE_TUNNEL`보다 우선해 터널 완전 억제. (`specs/21`) |

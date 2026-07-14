@@ -155,20 +155,18 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 > 신설 스펙: `specs/05_config` · `06_observability` · `07_testing` · `08_security_legal` · `15_identity` · **`16_commands`(v2 커맨드)** · **`17_live_calibration`(액션 레시피 교정)** · **`18_mcp_agent_control`(에이전트 제어, Phase6)** · **`19_deployment_scaling`(운영 한계·확장 로드맵)** · **`21_tunnel`(공개 URL 터널)** · **`22_frame_extract`(iframe 페이지 제어 추출, v1.1.0)**.
 
 ## 6. 이음새 부채 (해소 완료 — 이력)
-> 아래 4종은 본 스펙이 요구하던 to-be이며 **모두 해소됐다**(게이트로 상시 보증).
+> 아래 항목들은 본 스펙이 요구하던 to-be이며 **모두 해소됐다**(게이트로 상시 보증). 상세 근거는
+> 해당 D-id 원본 행(§5·§5.1)을 참조.
 - ✅ 조회 API `status` 노출 — `CollectionRecord` read model(`specs/30`).
 - ✅ lifespan 기동 worker→stored 검증 — D-test-lifespan(`specs/07`), `80_E2E`.
 - ✅ `/status` 버전 `VERSION` 파일 참조(`specs/06`).
 - ✅ `adapters/__init__.py` — mypy 0건.
-
-## 6.1 잔존 설계 항목 (현 안전, 후속)
-> 현 구현은 안전하나 구조적 강화는 후속 과제. 회귀 방지 권고.
-- ✅ **MCP `action` host 자동 강제(D-mcp-auto-host, v1.2.0):** `connect(op, repo=repo)`로 host를 생략해도 op의 최근 `client_meta.url`(`repo.last_client_url`)에서 hostname을 자동 유도해 바인딩한다. 호출자가 host를 깜빡해도 allowlist가 무방비로 뚫리지 않는다(`specs/18`). host를 명시하면 그 값이 우선. repo도 host도 없으면 미바인딩(하위호환, S1 기본 계약만 적용). MCP 서버 등록(아래 D-mcp-fresh-lifespan)의 `connect` 도구 래퍼가 이 자동유도를 실제로 사용한다.
+- ✅ **MCP `action` host 자동 강제(D-mcp-auto-host, v1.2.0):** `connect(op, repo=repo)`로 host를 생략해도 op의 최근 `client_meta.url`(`repo.last_client_url`)에서 hostname을 자동 유도해 바인딩한다. 호출자가 host를 깜빡해도 allowlist가 무방비로 뚫리지 않는다(`specs/18`). host를 명시하면 그 값이 우선. repo도 host도 없으면 미바인딩(하위호환, S1 기본 계약만 적용).
 - ✅ **MCP 세션 매니저 lifespan 재생성(D-mcp-fresh-lifespan, v1.2.0):** mcp SDK의 `StreamableHTTPSessionManager.run()`은 인스턴스당 평생 1회만 호출 가능 — `app`이 프로세스 내 모듈 싱글톤이라 lifespan이 여러 번(재시작·테스트) 돌 수 있으므로 `FastMCP` 서버는 **lifespan 기동마다 새로 생성**하고 `main.py:_MCP_STATE` dict로 "지금 살아있는" 인스턴스를 게이트(`_MCPGateMiddleware`)가 매 요청 조회한다. 모듈 싱글톤으로 뒀다가 두 번째 기동에서 `RuntimeError`로 죽는 것을 실측 후 수정(`specs/18 §2.1`).
-- ✅ **Rate-limit(v1.2.0, D-ratelimit):** `RateLimitMiddleware`가 전 엔드포인트에 고정 윈도(60s)
-  상한을 강제(기본 600/분, `op` 쿼리파라미터 우선 키 — 터널 뒤 IP 수렴 대비). `429`+`Retry-After`,
-  `rate_limited` 카운터(`/status`) (`specs/08 §7`).
-- **읽기 인증(설계 유지):** 개방 비콘(`/api/v1/*.json`·`sync.js`)은 자기 제출 확인·클라 동기화라는
-  정상 흐름이라 `require_admin`을 걸지 않고, op_id(96bit)·task_id(122bit) 엔트로피 + 위 rate-limit로
-  방어한다(의도된 설계, `specs/08 §7`). 더 강한 격리가 필요해지면 op 바운드 인가를 3차로.
 - ✅ **게이트 정밀화(v1.2.0, `scripts/verify.py`):** `check_endpoint_auth`가 이제 **GET도 스캔**(admin 전용 GET에서 `require_admin`이 실수로 빠져도 적발 — 공개 GET 채널은 `public_routes`에 명시 화이트리스트, `specs/08 §7`). `_is_pytest_raises_call`이 `pytest.raises`/`raises`만 정확 매칭(이름에 우연히 "raises"가 들어간 무관 컨텍스트매니저 오판정 제거). 신설 `check_no_asgitransport_stored_fakegreen`이 lifespan 미기동(`TestClient`/`LifespanManager` 없이 `ASGITransport`만 사용) 상태에서 `status == "stored"` 등가단언을 정적으로 적발(D1 함정, `specs/07`).
+
+## 6.1 설계 유지 항목 (의도적 비-TODO)
+> "미완성"이 아니라 **의도적으로 지금 형태를 유지**하기로 한 결정. 재검토 없이 되돌리지 말 것.
+- **읽기 인증(설계 유지):** 개방 비콘(`/api/v1/*.json`·`sync.js`)은 자기 제출 확인·클라 동기화라는
+  정상 흐름이라 `require_admin`을 걸지 않고, op_id(96bit)·task_id(122bit) 엔트로피 + `D-ratelimit`(§5.1)로
+  방어한다(의도된 설계, `specs/08 §7`). 더 강한 격리가 필요해지면 op 바운드 인가를 3차로.

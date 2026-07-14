@@ -17,7 +17,7 @@
 | `rate_limited` | rate-limit(429)으로 요청 거부 시(`specs/08 §7`) | `adapters/rate_limit.py` |
 
 > **카운터 6개**(published·received·stored·errors·queue_dropped·rate_limited). `queued`는 두지 않음(R-d).
-> 현 코드 결함(D6): `published`를 collect에서 증가 → **수정**. collect는 `received`만 증가.
+> `published`는 위 표대로 command 발행 시에만 증가(D6 해소) — collect는 `received`만 증가한다.
 > **`queue_dropped`(★ D-boot-recover)**: 드롭돼도 데이터는 write-ahead로 `received` 보존되고
 > 기동 복구/`/admin/reprocess`로 stored 전이된다. 카운터 0 초과 = **워커 적체 신호**(관측).
 
@@ -38,7 +38,7 @@ Prometheus 텍스트 노출 형식(exposition format v0.0.4)으로 재노출한�
 
 ## 로깅 규약
 - 로거 `logging.getLogger("arachne.<module>")`. 포맷 `%(asctime)s [%(levelname)s] %(name)s: %(message)s`.
-- 레벨은 `settings.LOG_LEVEL`(기본 INFO). 디버그 시 envvar로 상향.
+- 레벨은 `main.py`가 `logging.basicConfig(level=logging.INFO)`로 고정(설정 가능한 `LOG_LEVEL` envvar는 아직 없음 — 필요 시 `specs/05` 로드맵 참조).
 - **민감정보 마스킹:** payload 원문·client_meta.ua·세션류는 로그에 전체 출력 금지(길이/해시 또는 요약).
 - 핵심 이벤트 로깅: payload 발행(task_id·target), collect 수신(task_id·stage), worker consume/stored, 모든 error(+컨텍스트 task_id·stage·스택).
 
@@ -51,7 +51,8 @@ Prometheus 텍스트 노출 형식(exposition format v0.0.4)으로 재노출한�
 
 ## 관측성 export 로드맵 (P2 — 서비스 운용)
 
-현 관측성은 **인메모리 카운터 4개 + 인메모리 로그 버퍼**라 **재시작 시 소실·외부 export 없음**.
+현 관측성은 **인메모리 카운터 6개 + 인메모리 로그 버퍼**라 **재시작 시 소실**은 여전하나,
+`/metrics`(Prometheus 노출)로 외부 스크레이프는 가능해졌다(아래 표).
 서비스화 시 아래를 추가(현 `/status`·`/admin/logs`는 유지).
 
 | 항목 | to-be | 비고 |

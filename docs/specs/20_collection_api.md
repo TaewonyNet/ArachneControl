@@ -42,7 +42,7 @@
   ]
 }
 ```
-- **요구사항:** 각 항목은 `CollectionRecord`(= envelope + `status`·`received_at`·`processed_at`). `repo.get`이 status를 담아 반환(`specs/30`). *(현 코드 envelope만 반환 → 수정 대상, P0)*
+- **요구사항:** 각 항목은 `CollectionRecord`(= envelope + `status`·`received_at`·`processed_at`). `repo.get`이 status를 담아 반환(`specs/30`).
 - 조회(개인화): `GET /api/v1/collect/{task_id}` 외에 client별 조회는 `specs/15`(profile)·향후 확장.
 
 ### 식별 정책 (D-opid / D-clientid / D-taskid)
@@ -51,9 +51,11 @@
 
 ### GET `/status`
 ```json
-{"published": 1, "received": 1, "stored": 1, "errors": 0, "version": "<VERSION 파일 값>"}
+{"published": 1, "received": 1, "stored": 1, "errors": 0, "queue_dropped": 0, "rate_limited": 0,
+ "version": "<VERSION 파일 값>", "base_url": null, "tunnel_mode": "pending"}
 ```
-- `version`은 **`VERSION` 파일을 읽어** 반환(하드코딩 금지. 현 코드 "0.0.1" 고정 → 수정 대상).
+- `version`은 `_read_version()`이 루트 **`VERSION` 파일을 읽어** 반환(하드코딩 금지, `specs/19 §5`).
+- 카운터는 **6개**(`published·received·stored·errors·queue_dropped·rate_limited`, D-metrics·D-ratelimit).
 
 ## 에러 정책
 | 상황 | 코드 |
@@ -66,7 +68,7 @@
 ## 상태 관리 (핵심)
 - 멱등키 **(task_id, stage)** — 같은 stage 재수신은 UPSERT(레코드 1건).
 - 상태 전이: `received`(이 API) → `stored`(worker, `specs/40`) → 실패 시 `failed`.
-- 카운터(★D-counter): collect는 `received`(수신)만 증가. **`published`는 command 발행 시**(여기서 증가 금지 — 현 코드 수정 대상). 카운터는 4개(`published·received·stored·errors`).
+- 카운터(★D-counter): collect는 `received`(수신)만 증가. **`published`는 command 발행 시**(`command.py`)만 증가 — collect는 관여하지 않는다. 카운터는 6개(`published·received·stored·errors·queue_dropped·rate_limited`, `specs/06`).
 
 ## Negative (하지 말 것)
 - ❌ 큐 publish를 **upsert(received)보다 먼저** 하기(무손실 불변식 위반).
