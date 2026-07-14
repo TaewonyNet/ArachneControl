@@ -115,9 +115,16 @@ recipes(recipe_id PK, site_id, host, name, steps_json, extract_json, created_by_
     (북마크릿은 타겟 사이트 컨텍스트 실행 → 토큰 유출). 근거: 95_MANUAL §"외부 노출 시 인증".
   - 검증: **GT-ui-token** + verify.py `check_ui_token_persist`(setItem·getItem·withTok 강제)
     + `check_token_not_in_client`(클라 산출물에 토큰 키/ADMIN_TOKEN 미임베드 강제).
-- **액션 타임라인**: 단계마다 **↑/↓(순서)·테스트·수정(폼 로드 후 교체)·삭제**. 변형/추출(목록) 구분
-  표기·추출 초록 강조. `[전체 재생]` → `last_extract` 미리보기.
-- **추출 선택(클릭-픽)**: 클릭 앵커 → **패턴 일반화 + (사다리/제외는 향후)**.
+- **액션 타임라인**: 단계마다 **↑/↓(순서)·드래그 재정렬·테스트·인라인 수정·복제·삭제**. 변형/추출(목록)
+  구분 표기·추출 초록 강조. `[전체 재생]` → `last_extract` 미리보기 + "결과가 대상 페이지에 표시됨" 안내.
+- ✅ **필드 스키마 표준화(v1.3.0, `ACTION_SCHEMA`):** 폼 렌더링·payload 생성·기존 값 복원이
+  액션당 하나의 스키마 엔트리(필드 정의 + `toPayload`/`fromPayload`)에서 나온다(구 `stepFormSpec`/
+  `buildStep`/`stepToForm` 3분기 → 통합). 타입별 위젯(enum=세그먼트, tags=칩, urllist=textarea,
+  selector=인라인 픽 버튼)이 "또는" 의미(예: scroll의 bottom/selector/px)를 텍스트 설명이 아니라
+  UI 구조로 표현. "빠른 시작" 프리셋 3종 제공. UX 검토(클릭 이동 입력 마찰) 반영.
+- **추출 선택(클릭-픽)**: 클릭 앵커 → **패턴 일반화 + (사다리/제외는 향후)**. 여러 셀렉터 필드가 있는
+  액션(drag의 from_sel/to_sel 등)은 필드별 "🎯 픽" 버튼으로 무장(armPickFor) — 캡처 결과가 무장된
+  필드로 자동 채워진다. 픽 직후 `window.opener.focus()`로 관리자 창에 자동 복귀(가능한 경우).
 - **레시피**: 목록에 **적용 대상(host)+site_id** 명시, `[불러오기]`(타임라인 로드·같은 레시피 갱신)·`[삭제]`.
 
 ## 7. 실 공개 사이트 — 공개 URL 필수 (★ PNA)
@@ -129,7 +136,8 @@ recipes(recipe_id PK, site_id, host, name, steps_json, extract_json, created_by_
 - **GT-action**: 타입 액션 enqueue→poll→실행→**행위 검증** 회신(+ swipe로 슬라이딩 리스트) + script 422.
 - **GT-recipe**: 사이트당 다중·단건·**host 저장·삭제**·7종 액션 복합 라운드트립.
 - **GT-pipe**: 투입→폴링→결과→세션·히스토리 + **다중 액션 순서 보존**.
-- **GT-calib**(실브라우저): 로더 주입→폴링 실행→검증→extract 미리보기. **GT-uistep**(bun): UI `buildStep` 7종.
+- **GT-calib**(실브라우저): 로더 주입→폴링 실행→검증→extract 미리보기. **GT-uistep**(bun): UI
+  `ACTION_SCHEMA`(9종 액션의 toPayload/fromPayload 왕복 + 필드 정의 + stepArgSummary 경고 로직).
 - **GT-https·GT-tunnel**: self-signed 인증서 + cloudflared URL 파싱. **(live)** 서버+터널+실 네이트.
 - **GT-ui-token**(실브라우저): URL `?token=` 1회 → localStorage 저장 → URL 없이 재방문 시
   복원·자동 첨부로 admin 200, 저장본 제거 시 401(영속이 유일 출처임을 증명).

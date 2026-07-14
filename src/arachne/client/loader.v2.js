@@ -679,6 +679,11 @@ function onPick(e) {
   var n = markMatches(sel);
   updateBanner(sel, n);
   sendTrial(sel, extractItems(sel, ["text", "href"]));
+  try {
+    if (window.opener && typeof window.opener.focus === "function") {
+      window.opener.focus();
+    }
+  } catch (err) {}
 }
 function showBanner(on) {
   var existing = document.getElementById(BANNER_ID);

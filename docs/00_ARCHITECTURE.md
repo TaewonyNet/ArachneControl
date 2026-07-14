@@ -125,6 +125,7 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | **D-actions** | **(Phase5)** 교정/수집 = **타입 액션 시퀀스(변형) → 추출** 레시피. 화이트리스트(`click/drag/scroll/hover/wait/swipe/extract/frame_extract/frame_tour`)만, `script` eval 금지(교정 경계). 단일소스 Pydantic (`specs/17`·`specs/22`) |
 | **D-frame** | **(v1.1.0)** 목록→상세 이동형 사이트를 **같은 출처 iframe**으로 순회 추출(최상위 문서 불변 → 로더/세션 비단절). `frame_extract`(단일·숨김) / `frame_tour`(전면 iframe 하나로 다중 순차). cross-origin은 **클라(즉시 거부)+서버(op 최근 origin 대조 422)** 이중 방어. `extractItems`는 iframe `contentDocument`를 root로 재사용 (`specs/22`) |
 | **D-calib** | 라이브 제어 파이프 = op별 인메모리 세션(폴링·명령큐·결과). **어드민 교정창 활성 시에만 폴링**. 행위 검증(DOM 변화)으로 액션 성공 확인 (`specs/17`) |
+| **D-calib-schema** | ✅ **(v1.3.0)** 교정 스텝 빌더의 액션별 폼을 `ACTION_SCHEMA`(필드 정의+`toPayload`/`fromPayload`) 단일 소스로 표준화 — 구 `stepFormSpec`/`buildStep`/`stepToForm` 3분기(arg/arg2/arg3/arg4 포지셔널 필드가 액션마다 다른 의미)를 대체. 타입별 위젯(enum·tags·urllist·selector+인라인 픽)·인라인 편집·드래그 재정렬·프리셋·픽 후 `window.opener.focus()` 자동 복귀. UX 검토("클릭 이동 입력") 반영 (`specs/17`) |
 | **D-recipe** | 레시피 = `site_id` 귀속, **사이트당 N개**(같은 사이트도 추출 다름). op=세션/작성자(교정 1:1) |
 | **D-repo-mono** | `SqliteCollectionRepository` **단일 유지(분리 안 함)** — 내부 소규모라 분리 비용>이득. **재검토 트리거**: 다중 작성자·머지충돌·이해난이도 발생 시 |
 | **D-pna** | ★ **공개 사이트엔 공개 URL 필수.** 브라우저 Private Network Access가 *공개페이지→localhost* 차단(CSP·self-signed 무관). 실측: cloudflared 공개 URL로만 실 네이트 수집 성공. self-signed https는 로컬 직접 테스트용만 |

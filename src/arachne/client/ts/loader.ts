@@ -745,6 +745,15 @@ function onPick(e: Event): void {
     var n = markMatches(sel);
     updateBanner(sel, n);
     sendTrial(sel, extractItems(sel, ["text", "href"]));
+    // UX: 관리자 화면이 "창 열기"로 이 창을 열었다면(window.opener 존재) 즉시 그쪽으로
+    // 포커스를 되돌린다 — 매 픽마다 사용자가 수동으로 Alt+Tab하지 않아도 되게.
+    // Window.focus()는 cross-origin이어도 허용되는 소수의 안전한 연산 중 하나(HTML 스펙).
+    // opener 관계가 없으면(북마크릿을 이미 열려있던 탭에서 직접 눌렀다면) 조용히 무시.
+    try {
+        if (window.opener && typeof window.opener.focus === "function") {
+            window.opener.focus();
+        }
+    } catch (err) { /* cross-origin 예외 등은 무시 — 포커스는 부가 기능일 뿐 */ }
 }
 
 function showBanner(on: boolean): void {

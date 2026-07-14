@@ -44,10 +44,16 @@ def test_ui_page_served_GT_admin():
         assert "라이브 교정" in body and "openCalib(" in body
         assert "액션 타임라인" in body and "전체 재생" in body and "레시피 저장" in body
         # UX 1차 개선 요소: 동적 폼·친절 라벨·토스트·빈상태 CTA
-        assert "function stepFormSpec(" in body and "updateStepForm(" in body
         assert "목록 가져오기" in body, "친절한 동작 라벨 누락"
         assert 'id="toast"' in body and "showToast(" in body, "에러 토스트 누락"
         assert 'id="homeCta"' in body, "빈상태 CTA 영역 누락"
+        # UX 2차 표준화(클릭 이동 입력 검토 반영): 액션별 스키마 단일 소스 + 인라인 편집·
+        # 드래그 재정렬·프리셋·픽 후 자동 포커스 복귀.
+        assert "const ACTION_SCHEMA = {" in body, "표준화된 액션 스키마 누락"
+        assert "renderActionFields(" in body and "renderOneField(" in body, "동적 필드 렌더러 누락"
+        assert "onRowDragStart(" in body and "onRowDrop(" in body, "드래그 재정렬 누락"
+        assert "addPreset(" in body, "빠른 시작 프리셋 누락"
+        assert "armPickFor(" in body and "focusTargetWindow(" in body, "픽 타겟팅/대상창 포커스 누락"
 
 
 def test_list_operators_GT_admin():

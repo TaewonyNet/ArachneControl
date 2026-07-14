@@ -134,10 +134,13 @@ _UI_HTML = """<!DOCTYPE html>
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
   .card h2 { font-size:15px; margin:0 0 6px; } .card p.d { color:var(--mut); margin:0 0 12px; }
   label { display:block; color:var(--mut); font-size:12px; margin:8px 0 4px; }
-  input, select { width:100%; padding:8px 10px; background:#0c0e12; border:1px solid var(--line); border-radius:6px; color:var(--fg); font:inherit; }
+  input, select, textarea { width:100%; padding:8px 10px; background:#0c0e12; border:1px solid var(--line); border-radius:6px; color:var(--fg); font:inherit; }
+  textarea { resize:vertical; min-height:60px; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; }
   button.btn { padding:8px 14px; background:var(--accent); color:#fff; border:none; border-radius:6px; cursor:pointer; font:inherit; }
   button.sec { background:#2a2f3a; color:var(--fg); border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
   button.danger { background:#3a2a2a; color:#f3b0b0; border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button.ghost { background:none; border:1px solid var(--line); color:var(--mut); border-radius:6px; padding:6px 10px; cursor:pointer; font:inherit; font-size:12.5px; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
   .row > div { flex:1; min-width:160px; }
   .tablewrap { overflow-x:auto; }
@@ -160,6 +163,38 @@ _UI_HTML = """<!DOCTYPE html>
   .badge.ok { border-color:var(--ok); color:var(--ok); }
   .badge.warn { border-color:var(--warn); color:var(--warn); }
   .badge.muted { border-color:var(--line); color:var(--mut); }
+
+  /* ---- 교정: 스키마 기반 동적 필드 ---- */
+  .field-grid { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+  .field-grid .f { flex:1; min-width:170px; }
+  .field-grid .f.f-selector { position:relative; }
+  .selector-wrap { display:flex; gap:6px; }
+  .selector-wrap input { flex:1; }
+  .pickfield-btn { flex:0 0 auto; padding:8px 10px; background:#0c0e12; border:1px solid var(--line); border-radius:6px; color:var(--accent); cursor:pointer; font-size:13px; white-space:nowrap; }
+  .pickfield-btn.on { background:var(--accent); color:#fff; border-color:var(--accent); animation:pickpulse 1.4s ease-in-out infinite; }
+  @keyframes pickpulse { 0%,100%{opacity:1;} 50%{opacity:.55;} }
+  .seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg button { flex:1; padding:8px 8px; background:#0c0e12; color:var(--mut); border:none; border-right:1px solid var(--line); font:inherit; font-size:12.5px; cursor:pointer; }
+  .seg button:last-child { border-right:none; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .tags-input { display:flex; flex-wrap:wrap; gap:5px; padding:7px 8px; background:#0c0e12; border:1px solid var(--line); border-radius:6px; min-height:38px; }
+  .tags-input input { flex:1; min-width:80px; border:none; background:none; padding:2px; }
+  .chip { display:inline-flex; align-items:center; gap:5px; background:#1f2937; color:#cfe0ff; border:1px solid #2f3d52; border-radius:999px; padding:3px 6px 3px 10px; font-size:12px; white-space:nowrap; }
+  .chip .x { cursor:pointer; opacity:.65; padding:0 3px; } .chip .x:hover { opacity:1; }
+  .field-hint { color:var(--mut); font-size:11px; margin-top:3px; }
+
+  .presets-row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 4px; }
+  .preset-btn { background:#12161d; border:1px dashed var(--line); color:var(--mut); border-radius:6px; padding:6px 11px; font-size:12px; cursor:pointer; }
+  .preset-btn:hover { border-color:var(--accent); color:var(--fg); }
+
+  #stepTable tr[draggable="true"] { cursor:grab; }
+  #stepTable tr.dragging { opacity:.35; }
+  #stepTable tr.editing-row { outline:2px solid var(--accent); outline-offset:-2px; }
+  .drag-handle { color:var(--mut); cursor:grab; padding:0 4px; user-select:none; }
+  .edit-panel-row td { background:#12161d; padding:14px 12px; }
+  .edit-panel-actions { display:flex; gap:8px; margin-top:12px; }
+
+  .highlight-hint { margin-top:10px; padding:9px 12px; background:rgba(52,168,83,0.12); border:1px solid rgba(52,168,83,0.35); border-radius:6px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 </style>
 </head>
 <body>
@@ -241,20 +276,34 @@ _UI_HTML = """<!DOCTYPE html>
       </div>
       <p class="mut">① 대상 페이지에서 북마크릿 클릭(🟢 연결) → ② 변형 액션 단계를 쌓고 각 단계 <b>테스트</b>(행위 검증) → ③ 마지막 <b>추출</b> → ④ <b>전체 재생</b>으로 목록 확인 → ⑤ <b>레시피 저장</b>.</p>
       <div class="row">
-        <input id="calibUrl" placeholder="대상 URL(선택)"><button class="sec" onclick="openTargetWindow()">창 열기</button>
-        <button class="sec" id="pickBtn" onclick="togglePick()">셀렉터 픽(페이지 클릭)</button>
+        <input id="calibUrl" placeholder="대상 URL(선택)"><button class="sec" onclick="openTargetWindow()">창 열기(나란히)</button>
+        <button class="sec" id="focusTargetBtn" onclick="focusTargetWindow()" disabled title="먼저 '창 열기'로 대상을 열어야 합니다">🔎 대상 창 보기</button>
         <span class="mut" id="pickedSel"></span>
       </div>
     </div>
 
     <div class="card">
       <h2>액션 타임라인 <span class="mut">(변형 → 추출)</span></h2>
-      <table id="stepTable"></table>
-      <div class="row" style="margin-top:10px">
-        <div><label>동작</label>
-          <select id="stAction" onchange="updateStepForm()">
+      <div class="tablewrap"><table id="stepTable"></table></div>
+      <div id="highlightHint" class="highlight-hint" style="display:none">
+        <span id="highlightHintMsg">🟢 대상 페이지에서 결과가 초록으로 표시됩니다.</span>
+        <button class="sec" onclick="focusTargetWindow()">확인하기</button>
+      </div>
+
+      <div class="presets-row">
+        <span class="mut" style="font-size:12px;align-self:center">빠른 시작:</span>
+        <button class="preset-btn" onclick="addPreset(0)">↕→📋 스크롤 후 추출</button>
+        <button class="preset-btn" onclick="addPreset(1)">👆→⏳→📋 더보기 클릭 후 추출</button>
+        <button class="preset-btn" onclick="addPreset(2)">🪟 iframe 상세 추출</button>
+      </div>
+
+      <h3 style="font-size:13px;color:var(--mut);margin:14px 0 6px;font-weight:600">새 단계 추가</h3>
+      <div class="row" style="margin-bottom:6px">
+        <div style="flex:0 0 220px"><label>동작</label>
+          <select id="stAction" onchange="renderAddFields()">
             <option value="extract">📋 목록 가져오기 (추출)</option>
             <option value="frame_extract">🪟 iframe 추출 (같은 출처 상세)</option>
+            <option value="frame_tour">🪟 iframe 전면 순회 (다중 상세)</option>
             <option value="click">👆 클릭 (변형)</option>
             <option value="scroll">↕ 스크롤 (변형)</option>
             <option value="swipe">↔ 밀기/슬라이드 (변형)</option>
@@ -263,13 +312,12 @@ _UI_HTML = """<!DOCTYPE html>
             <option value="drag">✋ 드래그 (변형)</option>
           </select>
         </div>
-        <div><label id="stArgLabel">가져올 목록 셀렉터</label><input id="stArg" placeholder='li a[href*="/view/"]'></div>
-        <div id="stArg2Wrap"><label id="stArg2Label">필드(쉼표)</label><input id="stArg2" placeholder="text,href"></div>
-        <div id="stArg3Wrap" style="display:none"><label id="stArg3Label">필드(쉼표)</label><input id="stArg3" placeholder="text"></div>
-        <div id="stArg4Wrap" style="display:none"><label id="stArg4Label">대기(ms)</label><input id="stArg4" placeholder="6000"></div>
-        <button class="btn" id="addStepBtn" onclick="addStep()">단계 추가</button>
       </div>
+      <div id="addFieldsContainer" class="field-grid"></div>
       <div class="row" style="margin-top:10px">
+        <button class="btn" onclick="addStep()">단계 추가</button>
+      </div>
+      <div class="row" style="margin-top:14px">
         <button class="btn" onclick="replayAll()">전체 재생</button>
         <span class="mut" id="replayMsg"></span>
       </div>
@@ -559,14 +607,272 @@ async function loadLogs(){
   $('logPre').textContent = res.logs.map(l => '['+l.time+'] '+l.level+' '+l.message).join('\\n') || '(로그 없음)';
 }
 
-// --- 교정 콘솔 (액션 타임라인) ----------------------------------------
+// =======================================================================
+// 교정 콘솔 (액션 타임라인) — 표준화된 필드 스키마(ACTION_SCHEMA) 기반
+// -----------------------------------------------------------------------
+// 이전엔 액션별로 서로 다른 의미를 갖는 범용 입력칸(arg/arg2/arg3/arg4)을
+// stepFormSpec()/buildStep()/stepToForm() 세 함수에 각각 손으로 분기해뒀다.
+// 이제는 액션 하나 = 스키마 엔트리 하나(필드 정의 + payload 왕복 변환)로
+// 합쳐, 폼 렌더링·payload 생성·기존 값 복원이 항상 같은 소스에서 나온다.
+// =======================================================================
+const ACTION_SCHEMA = {
+  extract: { label:'📋 목록 가져오기 (추출)', category:'extract',
+    fields:[
+      {key:'selector', type:'selector', label:'가져올 목록 셀렉터', placeholder:'li a[href*="/view/"]', required:true},
+      {key:'fields', type:'tags', label:'필드', placeholder:'text, href … Enter로 추가', default:['text','href']},
+    ],
+    toPayload:function(v){ return {action:'extract', selector:v.selector||'', fields:(v.fields&&v.fields.length)?v.fields:['text','href']}; },
+    fromPayload:function(s){ return {selector:s.selector||'', fields:s.fields||['text','href']}; },
+    summary:function(s){ return (s.fields||[]).join(', '); },
+  },
+  frame_extract: { label:'🪟 iframe 추출 (같은 출처 상세)', category:'extract',
+    fields:[
+      {key:'url', type:'text', label:'대상 상세 URL(같은 출처)', placeholder:'https://site/detail/1', required:true},
+      {key:'selector', type:'selector', label:'셀렉터', placeholder:'.headline', required:true},
+      {key:'fields', type:'tags', label:'필드', default:['text']},
+      {key:'wait_ms', type:'number', label:'로드 대기(ms)', default:6000},
+    ],
+    toPayload:function(v){ return {action:'frame_extract', url:v.url||'', selector:v.selector||'',
+      fields:(v.fields&&v.fields.length)?v.fields:['text'], wait_ms:v.wait_ms?parseInt(v.wait_ms,10):6000}; },
+    fromPayload:function(s){ return {url:s.url||'', selector:s.selector||'', fields:s.fields||['text'],
+      wait_ms:s.wait_ms!=null?s.wait_ms:6000}; },
+    summary:function(s){ return s.url||''; },
+  },
+  frame_tour: { label:'🪟 iframe 전면 순회 (다중 상세)', category:'extract',
+    fields:[
+      {key:'urls', type:'urllist', label:'대상 상세 URL 목록(줄마다 하나)', placeholder:'https://site/detail/1\\nhttps://site/detail/2', required:true},
+      {key:'selector', type:'selector', label:'각 상세의 셀렉터', placeholder:'.headline', required:true},
+      {key:'fields', type:'tags', label:'필드', default:['text']},
+      {key:'dwell_ms', type:'number', label:'페이지당 체류(ms)', default:1500},
+      {key:'wait_ms', type:'number', label:'로드 대기(ms)', default:6000},
+    ],
+    toPayload:function(v){ return {action:'frame_tour', urls:v.urls||[], selector:v.selector||'',
+      fields:(v.fields&&v.fields.length)?v.fields:['text'],
+      dwell_ms:v.dwell_ms?parseInt(v.dwell_ms,10):1500, wait_ms:v.wait_ms?parseInt(v.wait_ms,10):6000}; },
+    fromPayload:function(s){ return {urls:s.urls||[], selector:s.selector||'', fields:s.fields||['text'],
+      dwell_ms:s.dwell_ms!=null?s.dwell_ms:1500, wait_ms:s.wait_ms!=null?s.wait_ms:6000}; },
+    summary:function(s){ return (s.urls||[]).length+'개 URL'; },
+  },
+  click: { label:'👆 클릭 (변형)', category:'transform',
+    fields:[{key:'selector', type:'selector', label:'대상 셀렉터', placeholder:'.more · #btn', required:true}],
+    toPayload:function(v){ return {action:'click', selector:v.selector||''}; },
+    fromPayload:function(s){ return {selector:s.selector||''}; },
+    summary:function(){ return ''; },
+  },
+  hover: { label:'🖱 호버 (변형)', category:'transform',
+    fields:[{key:'selector', type:'selector', label:'대상 셀렉터', placeholder:'.more · #btn', required:true}],
+    toPayload:function(v){ return {action:'hover', selector:v.selector||''}; },
+    fromPayload:function(s){ return {selector:s.selector||''}; },
+    summary:function(){ return ''; },
+  },
+  scroll: { label:'↕ 스크롤 (변형)', category:'transform',
+    fields:[
+      {key:'mode', type:'enum', label:'어디까지 스크롤?', default:'bottom',
+        options:[{v:'bottom',l:'끝까지'},{v:'selector',l:'셀렉터'},{v:'px',l:'픽셀'}]},
+      {key:'value', type:'dynamic', dependsOn:'mode', variants:{
+        bottom:null,
+        selector:{type:'selector', label:'대상 셀렉터', placeholder:'#more'},
+        px:{type:'number', label:'픽셀(px)', placeholder:'800', default:800},
+      }},
+    ],
+    toPayload:function(v){
+      if(v.mode==='px'){ return {action:'scroll', by:v.value?parseInt(v.value,10):800}; }
+      return {action:'scroll', to: v.mode==='bottom' ? 'bottom' : (v.value||'')};
+    },
+    fromPayload:function(s){
+      if(s.by!=null){ return {mode:'px', value:String(s.by)}; }
+      if(s.to==='bottom' || !s.to){ return {mode:'bottom', value:''}; }
+      return {mode:'selector', value:s.to};
+    },
+    summary:function(s){ return s.by!=null ? ('by '+s.by+'px') : ('→ '+(s.to||'bottom')); },
+  },
+  swipe: { label:'↔ 밀기/슬라이드 (변형)', category:'transform',
+    fields:[
+      {key:'selector', type:'selector', label:'슬라이드 컨테이너 셀렉터', placeholder:'#rail', required:true},
+      {key:'times', type:'number', label:'횟수', default:3},
+    ],
+    toPayload:function(v){ return {action:'swipe', selector:v.selector||'', direction:'left', times:v.times?parseInt(v.times,10):3}; },
+    fromPayload:function(s){ return {selector:s.selector||'', times:s.times!=null?s.times:3}; },
+    summary:function(s){ return (s.times!=null?s.times:1)+'회'; },
+  },
+  wait: { label:'⏳ 기다리기 (변형)', category:'transform',
+    fields:[
+      {key:'mode', type:'enum', label:'무엇을 기다릴까?', default:'selector',
+        options:[{v:'selector',l:'요소'},{v:'ms',l:'시간(ms)'}]},
+      {key:'value', type:'dynamic', dependsOn:'mode', variants:{
+        selector:{type:'selector', label:'대기할 요소', placeholder:'#loaded'},
+        ms:{type:'number', label:'밀리초', placeholder:'500', default:500},
+      }},
+    ],
+    toPayload:function(v){
+      if(v.mode==='ms'){ return {action:'wait', ms:v.value?parseInt(v.value,10):500}; }
+      return {action:'wait', until:v.value||''};
+    },
+    fromPayload:function(s){
+      if(s.ms!=null){ return {mode:'ms', value:String(s.ms)}; }
+      return {mode:'selector', value:s.until||''};
+    },
+    summary:function(s){ return s.ms!=null ? (s.ms+'ms') : ('until '+(s.until||'')); },
+  },
+  drag: { label:'✋ 드래그 (변형)', category:'transform',
+    fields:[
+      {key:'from_sel', type:'selector', label:'시작 셀렉터', placeholder:'.from', required:true},
+      {key:'to_sel', type:'selector', label:'끝 셀렉터', placeholder:'.to', required:true},
+    ],
+    toPayload:function(v){ return {action:'drag', from_sel:v.from_sel||'', to_sel:v.to_sel||''}; },
+    fromPayload:function(s){ return {from_sel:s.from_sel||'', to_sel:s.to_sel||''}; },
+    summary:function(s){ return '→ '+(s.to_sel||''); },
+  },
+};
+
+// 스키마의 default 값들을 모아 액션별 초기 폼 값을 만든다.
+function defaultValuesFor(action){
+  const schema = ACTION_SCHEMA[action]; const v = {};
+  schema.fields.forEach(function(f){
+    if(f.type==='dynamic'){
+      const modeField = schema.fields.find(function(x){ return x.key===f.dependsOn; });
+      v[f.dependsOn] = v[f.dependsOn] || (modeField && modeField.default) || '';
+      const variant = f.variants[v[f.dependsOn]];
+      v[f.key] = variant && variant.default!=null ? String(variant.default) : '';
+    } else if(f.default!=null){
+      v[f.key] = Array.isArray(f.default) ? f.default.slice() : f.default;
+    } else {
+      v[f.key] = f.type==='tags'||f.type==='urllist' ? [] : '';
+    }
+  });
+  return v;
+}
+
+// ---- 필드 위젯 렌더링(순수 DOM, innerHTML 문자열이 아님 — 칩/세그먼트가 실제 이벤트를 가져야 해서) ----
+function renderOneField(container, field, value, onChange){
+  const wrap = document.createElement('div');
+  wrap.className = 'f f-'+field.type;
+  wrap.dataset.key = field.key;
+  const label = document.createElement('label');
+  label.textContent = field.label + (field.required ? ' *' : '');
+  wrap.appendChild(label);
+
+  if(field.type==='selector'){
+    const row = document.createElement('div'); row.className = 'selector-wrap';
+    const input = document.createElement('input');
+    input.placeholder = field.placeholder||''; input.value = value||'';
+    input.addEventListener('input', function(){ onChange(input.value); });
+    const pickBtn = document.createElement('button'); pickBtn.type='button'; pickBtn.className='pickfield-btn';
+    pickBtn.textContent = '🎯 픽'; pickBtn.title = '대상 페이지에서 요소를 클릭해 이 칸에 채우기';
+    pickBtn.addEventListener('click', function(){ armPickFor(wrap, input, pickBtn); });
+    row.appendChild(input); row.appendChild(pickBtn); wrap.appendChild(row);
+    wrap._input = input;
+  } else if(field.type==='text'){
+    const input = document.createElement('input');
+    input.placeholder = field.placeholder||''; input.value = value||'';
+    input.addEventListener('input', function(){ onChange(input.value); });
+    wrap.appendChild(input); wrap._input = input;
+  } else if(field.type==='number'){
+    const input = document.createElement('input'); input.type='number';
+    input.placeholder = field.placeholder||''; input.value = value!=null&&value!=='' ? value : '';
+    input.addEventListener('input', function(){ onChange(input.value); });
+    wrap.appendChild(input); wrap._input = input;
+  } else if(field.type==='urllist'){
+    const ta = document.createElement('textarea');
+    ta.placeholder = field.placeholder||'';
+    ta.value = Array.isArray(value) ? value.join('\\n') : (value||'');
+    ta.addEventListener('input', function(){
+      onChange(ta.value.split('\\n').map(function(s){return s.trim();}).filter(Boolean));
+    });
+    wrap.appendChild(ta); wrap._input = ta;
+  } else if(field.type==='tags'){
+    const box = document.createElement('div'); box.className='tags-input';
+    let tags = Array.isArray(value) ? value.slice() : [];
+    function redraw(){
+      box.innerHTML = '';
+      tags.forEach(function(t, ti){
+        const chip = document.createElement('span'); chip.className='chip';
+        chip.appendChild(document.createTextNode(t));
+        const x = document.createElement('span'); x.className='x'; x.textContent='✕';
+        x.addEventListener('click', function(){ tags.splice(ti,1); redraw(); onChange(tags.slice()); });
+        chip.appendChild(x); box.appendChild(chip);
+      });
+      const input = document.createElement('input');
+      input.placeholder = tags.length ? '' : (field.placeholder||'입력 후 Enter');
+      input.addEventListener('keydown', function(e){
+        if((e.key==='Enter'||e.key===',') && input.value.trim()){
+          e.preventDefault(); tags.push(input.value.trim().replace(/,$/,'')); input.value=''; redraw(); onChange(tags.slice());
+        } else if(e.key==='Backspace' && !input.value && tags.length){
+          tags.pop(); redraw(); onChange(tags.slice());
+        }
+      });
+      box.appendChild(input);
+    }
+    redraw();
+    wrap.appendChild(box);
+  } else if(field.type==='enum'){
+    const seg = document.createElement('div'); seg.className='seg';
+    field.options.forEach(function(opt){
+      const b = document.createElement('button'); b.type='button'; b.textContent=opt.l;
+      if(opt.v===value) b.classList.add('on');
+      b.addEventListener('click', function(){
+        seg.querySelectorAll('button').forEach(function(x){x.classList.remove('on');});
+        b.classList.add('on'); onChange(opt.v);
+      });
+      seg.appendChild(b);
+    });
+    wrap.appendChild(seg);
+  }
+  container.appendChild(wrap);
+  return wrap;
+}
+
+// action + 현재 values → container를 채운다. onChange(key,val)로 상위에 값 변경을 알린다.
+function renderActionFields(container, action, values, onFieldChange){
+  container.innerHTML = '';
+  const schema = ACTION_SCHEMA[action]; if(!schema) return;
+  schema.fields.forEach(function(f){
+    if(f.type==='dynamic'){
+      const mode = values[f.dependsOn];
+      const variant = f.variants[mode];
+      if(!variant) return; // ex) scroll의 'bottom' 모드는 값 입력칸 자체가 없음
+      renderOneField(container, Object.assign({key:f.key}, variant), values[f.key], function(v){
+        onFieldChange(f.key, v);
+      });
+    } else {
+      renderOneField(container, f, values[f.key], function(v){
+        onFieldChange(f.key, v);
+        if(f.type==='enum' && ACTION_SCHEMA[action].fields.some(function(x){return x.dependsOn===f.key;})){
+          // 모드가 바뀌면(scroll/wait) 종속 필드를 그 모드의 기본값으로 다시 그린다.
+          renderActionFields(container, action, values, onFieldChange);
+        }
+      });
+    }
+  });
+}
+
+// =======================================================================
+// 픽 타겟팅 — 어느 필드가 "다음 클릭 결과"를 받을지 추적(여러 셀렉터 필드 대응)
+// =======================================================================
+let _pickActive = false;
+let _pickTargetWrap = null;   // 현재 무장된 필드의 wrap div
+let _pickTargetInput = null;
+let _pickTargetBtn = null;
+
+async function armPickFor(wrap, input, btn){
+  if(_pickTargetBtn) _pickTargetBtn.classList.remove('on');
+  _pickTargetWrap = wrap; _pickTargetInput = input; _pickTargetBtn = btn;
+  btn.classList.add('on');
+  if(!_pickActive){ await togglePick(); }
+  showToast('🎯 대상 페이지에서 요소를 클릭하세요 → 이 칸에 자동으로 채워집니다', true);
+}
+
+// =======================================================================
+// 새 단계 추가 패널
+// =======================================================================
 let _calibOp = '';
 let _calibTimer = null;
-let _pickActive = false;
 let _steps = [];          // 변형 액션 단계 + 마지막 extract
-let _lastPicked = '';     // 페이지에서 픽한 셀렉터
-let _editIdx = -1;        // 수정 중인 단계 인덱스(-1=추가)
+let _lastPicked = '';     // 페이지에서 픽한 셀렉터(중복 토스트 방지용 비교)
+let _editIdx = -1;        // 인라인 수정 중인 단계 인덱스(-1=없음)
 let _editRecipeId = '';   // 불러온 레시피 id(저장 시 갱신)
+let _addValues = {};      // 새 단계 추가 폼의 현재 값
+let _targetWin = null;    // "창 열기"로 연 대상 창 참조
 
 function openCalib(op){ _calibOp = op; _steps = []; _editIdx=-1; _editRecipeId=''; try{localStorage.setItem('arachne_calib_op', op);}catch(e){} showTab('calib'); }
 function selectCalibOp(){ const v = $('calibOpSel').value; if(v) openCalib(v); }
@@ -589,101 +895,159 @@ function initCalib(){
     return;
   }
   $('calibOpLabel').innerHTML = '대상 op: <code>'+esc(_calibOp)+'</code> — 대상 페이지에서 <b>이 op의 북마크릿</b>을 클릭하세요. (다르면 위에서 op 변경)';
-  _pickActive = false; $('pickBtn').textContent = '셀렉터 픽(페이지 클릭)';
-  updateStepForm(); renderSteps(); loadRecipes();
+  _pickActive = false;
+  renderAddFields(); renderSteps(); loadRecipes();
   refreshCalib(); stopCalibPoll();
   _calibTimer = setInterval(refreshCalib, 1500);  // 연결/검증 라이브 폴링(어드민 활성 유지)
 }
 function stopCalibPoll(){ if(_calibTimer){ clearInterval(_calibTimer); _calibTimer = null; } }
 
-// 동작 → 입력칸 설정(순수). show2=둘째칸 표시 여부. (단위테스트 대상)
-function stepFormSpec(action){
-  if(action==='extract') return {l1:'가져올 목록 셀렉터', p1:'li a[href*="/view/"]', show2:true, l2:'필드(쉼표)', p2:'text,href'};
-  if(action==='frame_extract') return {l1:'대상 상세 URL(같은 출처)', p1:'https://site/detail/1', show2:true, l2:'셀렉터', p2:'.headline', show3:true, l3:'필드(쉼표)', p3:'text', show4:true, l4:'대기(ms)', p4:'6000'};
-  if(action==='click'||action==='hover') return {l1:'대상 셀렉터', p1:'.more · #btn', show2:false};
-  if(action==='scroll') return {l1:'어디까지 (bottom 또는 셀렉터)', p1:'bottom', show2:true, l2:'또는 픽셀(px)', p2:'800'};
-  if(action==='swipe') return {l1:'슬라이드 컨테이너 셀렉터', p1:'#rail', show2:true, l2:'횟수', p2:'3'};
-  if(action==='wait') return {l1:'기다릴 요소(셀렉터)', p1:'#loaded', show2:true, l2:'또는 밀리초(ms)', p2:'500'};
-  if(action==='drag') return {l1:'시작 셀렉터', p1:'.from', show2:true, l2:'끝 셀렉터', p2:'.to'};
-  return {l1:'셀렉터', p1:'', show2:false};
+function renderAddFields(){
+  const action = $('stAction').value;
+  _addValues = defaultValuesFor(action);
+  renderActionFields($('addFieldsContainer'), action, _addValues, function(key, val){ _addValues[key] = val; });
 }
-// 동작 선택에 따라 입력칸 라벨/placeholder/표시를 바꿔 '뭘 넣어야 하는지' 명확히.
-function updateStepForm(){
-  const s = stepFormSpec($('stAction').value);
-  $('stArgLabel').textContent=s.l1; $('stArg').placeholder=s.p1;
-  $('stArg2Wrap').style.display=s.show2?'':'none';
-  if(s.show2){ $('stArg2Label').textContent=s.l2; $('stArg2').placeholder=s.p2; }
-  $('stArg3Wrap').style.display=s.show3?'':'none';
-  if(s.show3){ $('stArg3Label').textContent=s.l3; $('stArg3').placeholder=s.p3; }
-  $('stArg4Wrap').style.display=s.show4?'':'none';
-  if(s.show4){ $('stArg4Label').textContent=s.l4; $('stArg4').placeholder=s.p4; }
-}
-function buildStep(action, arg, arg2, arg3, arg4){
-  if(action==='extract') return {action:'extract', selector:arg, fields:(arg2||'text,href').split(',').map(s=>s.trim()).filter(Boolean)};
-  if(action==='frame_extract') return {action:'frame_extract', url:arg, selector:arg2, fields:(arg3||'text').split(',').map(s=>s.trim()).filter(Boolean), wait_ms:parseInt(arg4||'6000',10)};
-  if(action==='click' || action==='hover') return {action, selector:arg};
-  if(action==='scroll') return arg ? {action:'scroll', to:arg} : {action:'scroll', by:parseInt(arg2||'800',10)};
-  if(action==='swipe') return {action:'swipe', selector:arg, direction:'left', times:parseInt(arg2||'3',10)};
-  if(action==='wait') return arg ? {action:'wait', until:arg} : {action:'wait', ms:parseInt(arg2||'500',10)};
-  if(action==='drag') return {action:'drag', from_sel:arg, to_sel:arg2};
-  return {action, selector:arg};
-}
+
 function addStep(){
   const action = $('stAction').value;
-  const arg = ($('stArg').value || _lastPicked).trim();
-  const arg2 = $('stArg2').value.trim();
-  const arg3 = $('stArg3').value.trim();
-  const arg4 = $('stArg4').value.trim();
-  const step = buildStep(action, arg, arg2, arg3, arg4);
-  if(_editIdx>=0){ _steps[_editIdx]=step; _editIdx=-1; $('addStepBtn').textContent='단계 추가'; }
-  else { _steps.push(step); }
-  $('stArg').value=''; $('stArg2').value=''; $('stArg3').value=''; $('stArg4').value='';
+  const schema = ACTION_SCHEMA[action];
+  const missing = schema.fields.filter(function(f){
+    return f.required && !( _addValues[f.key] && (!Array.isArray(_addValues[f.key]) || _addValues[f.key].length) );
+  });
+  if(missing.length){ showToast('필수 항목을 채워주세요: '+missing.map(function(f){return f.label;}).join(', '), false); return; }
+  const step = schema.toPayload(_addValues);
+  _steps.push(step);
+  renderAddFields();  // 폼을 기본값으로 리셋(같은 액션을 연달아 추가하기 쉽게 액션 선택은 유지)
   renderSteps();
+  showToast('단계 추가됨: '+action, true);
 }
-function delStep(i){ _steps.splice(i,1); if(_editIdx===i){_editIdx=-1;$('addStepBtn').textContent='단계 추가';} renderSteps(); }
-function moveStep(i,d){ const j=i+d; if(j<0||j>=_steps.length) return; const t=_steps[i]; _steps[i]=_steps[j]; _steps[j]=t; renderSteps(); }
-function stepToForm(s){
-  $('stAction').value=s.action;
-  if(s.action==='extract'){ $('stArg').value=s.selector||''; $('stArg2').value=(s.fields||[]).join(','); }
-  else if(s.action==='frame_extract'){ $('stArg').value=s.url||''; $('stArg2').value=s.selector||''; $('stArg3').value=(s.fields||[]).join(','); $('stArg4').value=s.wait_ms!=null?String(s.wait_ms):''; }
-  else if(s.action==='scroll'){ $('stArg').value=s.to||''; $('stArg2').value=s.by!=null?String(s.by):''; }
-  else if(s.action==='swipe'){ $('stArg').value=s.selector||''; $('stArg2').value=s.times!=null?String(s.times):''; }
-  else if(s.action==='wait'){ $('stArg').value=s.until||''; $('stArg2').value=s.ms!=null?String(s.ms):''; }
-  else if(s.action==='drag'){ $('stArg').value=s.from_sel||''; $('stArg2').value=s.to_sel||''; }
-  else { $('stArg').value=s.selector||''; $('stArg2').value=''; }
+
+function addPreset(idx){
+  const presets = [
+    [ {action:'scroll', to:'bottom'}, {action:'extract', selector:'', fields:['text','href']} ],
+    [ {action:'click', selector:''}, {action:'wait', ms:500}, {action:'extract', selector:'', fields:['text','href']} ],
+    [ {action:'frame_extract', url:'', selector:'', fields:['text'], wait_ms:6000} ],
+  ];
+  const chosen = presets[idx]; if(!chosen) return;
+  chosen.forEach(function(s){ _steps.push(Object.assign({}, s)); });
+  renderSteps();
+  showToast('프리셋 추가됨 — 빈 셀렉터/URL 칸을 채워주세요', true);
 }
-function editStep(i){ _editIdx=i; stepToForm(_steps[i]); updateStepForm(); $('addStepBtn').textContent='수정 적용 ('+(i+1)+'번)'; }
+
+function delStep(i){ _steps.splice(i,1); if(_editIdx===i){_editIdx=-1;} else if(_editIdx>i){_editIdx--;} renderSteps(); }
+function dupStep(i){ _steps.splice(i+1, 0, JSON.parse(JSON.stringify(_steps[i]))); renderSteps(); }
+function moveStep(i,d){ const j=i+d; if(j<0||j>=_steps.length) return; const t=_steps[i]; _steps[i]=_steps[j]; _steps[j]=t; if(_editIdx===i)_editIdx=j; else if(_editIdx===j)_editIdx=i; renderSteps(); }
+
+function editStep(i){ _editIdx = (_editIdx===i) ? -1 : i; renderSteps(); }
+function cancelEdit(){ _editIdx = -1; renderSteps(); }
+function saveEdit(i){
+  const action = _steps[i].action;
+  const schema = ACTION_SCHEMA[action];
+  const row = document.querySelector('.edit-panel-row[data-editing="'+i+'"] .field-grid');
+  if(!row || !row._values){ _editIdx=-1; renderSteps(); return; }
+  const missing = schema.fields.filter(function(f){
+    return f.required && !( row._values[f.key] && (!Array.isArray(row._values[f.key]) || row._values[f.key].length) );
+  });
+  if(missing.length){ showToast('필수 항목을 채워주세요: '+missing.map(function(f){return f.label;}).join(', '), false); return; }
+  _steps[i] = schema.toPayload(row._values);
+  _editIdx = -1; renderSteps();
+  showToast('단계 수정됨', true);
+}
+
+// ---- 드래그 재정렬 ----
+let _dragFrom = -1;
+function onRowDragStart(i, ev){ _dragFrom = i; ev.currentTarget.classList.add('dragging'); }
+function onRowDragEnd(ev){ ev.currentTarget.classList.remove('dragging'); }
+function onRowDragOver(ev){ ev.preventDefault(); }
+function onRowDrop(i){
+  if(_dragFrom<0 || _dragFrom===i) return;
+  const item = _steps.splice(_dragFrom,1)[0];
+  _steps.splice(i,0,item);
+  if(_editIdx===_dragFrom) _editIdx=i;
+  _dragFrom = -1; renderSteps();
+}
+
+// 행 첫 칸(인자) 표시값 + "필수인데 비어있음" 경고 여부.
+// scroll/wait처럼 모드에 따라 셀렉터 없이도(픽셀·ms) 완결되는 액션은 경고 대상이 아니다 —
+// 정적(고정) required 필드만 검사한다(동적 필드는 렌더링 시 항상 기본값이 채워지므로 제외).
+function stepArgSummary(s){
+  const schema = ACTION_SCHEMA[s.action];
+  if(!schema) return {text:'', warn:false};
+  const values = schema.fromPayload(s);
+  // 'value'(scroll/wait 동적 필드)는 제외 — schema.summary()가 이미 그 값을 포함해 표현하므로
+  // (예: "by 800px") 여기서 또 넣으면 같은 정보가 두 번 표시된다.
+  const primary = values.selector || values.url || values.from_sel
+    || (values.urls && values.urls.length && values.urls[0]) || '';
+  const missingStatic = schema.fields.some(function(f){
+    return f.type!=='dynamic' && f.required && !(values[f.key] && (!Array.isArray(values[f.key])||values[f.key].length));
+  });
+  return {text: primary || schema.summary(s) || '(값 없음)', warn: missingStatic && !primary};
+}
 function renderSteps(){
+  const tbl = $('stepTable');
   let h = '<tr><th>#</th><th>액션</th><th>인자</th><th>순서 · 동작</th></tr>';
   _steps.forEach((s,i)=>{
-    const arg = s.selector||s.to||s.until||s.from_sel||'';
-    const extra = s.fields ? ('필드['+s.fields.join(',')+']')
-      : (s.by!=null?('by '+s.by):(s.ms!=null?(s.ms+'ms'):(s.to_sel?('→'+s.to_sel):(s.times!=null?(s.times+'회'):''))));
-    const isEx = s.action==='extract';
-    h += '<tr'+(isEx?' style="background:rgba(52,168,83,0.12)"':'')+(_editIdx===i?' style="outline:1px solid var(--accent)"':'')+'>'
-      + '<td>'+(i+1)+'</td>'
+    const schema = ACTION_SCHEMA[s.action] || {category:'transform', summary:function(){return '';}};
+    const isEx = schema.category==='extract';
+    const arg = stepArgSummary(s);
+    // primary(선택자/URL 등)와 summary가 같은 내용을 가리키면(예: scroll by px) 중복 표시하지 않는다.
+    const detail = schema.summary(s);
+    const showDetail = detail && detail !== arg.text;
+    h += '<tr draggable="true" ondragstart="onRowDragStart('+i+',event)" ondragend="onRowDragEnd(event)" '
+      + 'ondragover="onRowDragOver(event)" ondrop="onRowDrop('+i+')"'
+      + (isEx?' style="background:rgba(52,168,83,0.12)"':'')+(_editIdx===i?' class="editing-row"':'')+'>'
+      + '<td><span class="drag-handle" title="드래그로 순서 변경">⠿</span>'+(i+1)+'</td>'
       + '<td><b>'+esc(s.action)+'</b>'+(isEx?' <span class="tag">추출(목록)</span>':' <span class="mut">변형</span>')+'</td>'
-      + '<td><code>'+esc(arg)+'</code> <span class="mut">'+esc(extra)+'</span></td>'
+      + '<td><code'+(arg.warn?' style="color:var(--warn)"':'')+'>'+esc(arg.text)+'</code>'
+      + (showDetail?' <span class="mut">'+esc(detail)+'</span>':'')+'</td>'
       + '<td>'
       + '<button class="sec" onclick="moveStep('+i+',-1)" title="위로">↑</button> '
       + '<button class="sec" onclick="moveStep('+i+',1)" title="아래로">↓</button> '
       + '<button class="sec" onclick="testStep('+i+')">테스트</button> '
-      + '<button class="sec" onclick="editStep('+i+')">수정</button> '
+      + '<button class="sec" onclick="editStep('+i+')">'+(_editIdx===i?'닫기':'수정')+'</button> '
+      + '<button class="sec" onclick="dupStep('+i+')" title="복제">⎘</button> '
       + '<button class="danger" onclick="delStep('+i+')">삭제</button>'
       + '</td></tr>';
+    if(_editIdx===i){
+      h += '<tr class="edit-panel-row" data-editing="'+i+'"><td colspan="4">'
+        + '<div class="field-grid" id="editFields'+i+'"></div>'
+        + '<div class="edit-panel-actions">'
+        + '<button class="btn" onclick="saveEdit('+i+')">저장</button>'
+        + '<button class="ghost" onclick="cancelEdit()">취소</button>'
+        + '</div></td></tr>';
+    }
   });
-  $('stepTable').innerHTML = _steps.length ? h : '<tr><td class="mut">단계 없음 — 아래에서 추가(변형 액션들 → 마지막에 extract)</td></tr>';
+  tbl.innerHTML = _steps.length ? h : '<tr><td class="mut">단계 없음 — 아래 "빠른 시작" 또는 폼에서 추가(변형 액션들 → 마지막에 extract)</td></tr>';
+
+  if(_editIdx>=0){
+    const s = _steps[_editIdx];
+    const schema = ACTION_SCHEMA[s.action];
+    const values = schema.fromPayload(s);
+    const container = $('editFields'+_editIdx);
+    if(container){
+      container._values = values;
+      renderActionFields(container, s.action, values, function(key, val){ container._values[key] = val; });
+    }
+  }
 }
 
 async function testStep(i){
   if(!_calibOp) return;
   await jpost('/agent/action?op='+encodeURIComponent(_calibOp), _steps[i]);
+  const schema = ACTION_SCHEMA[_steps[i].action];
+  if(schema && schema.category==='extract'){ showHighlightHint(); }
 }
 async function replayAll(){
   if(!_calibOp || !_steps.length){ $('replayMsg').textContent='단계를 먼저 추가하세요.'; return; }
   $('replayMsg').textContent='재생 중...';
   for(const st of _steps){ await jpost('/agent/action?op='+encodeURIComponent(_calibOp), st); await new Promise(r=>setTimeout(r,700)); }
   $('replayMsg').innerHTML='<span class="ok">재생 완료 — 아래 검증/추출 확인</span>';
+  if(_steps.some(function(s){ const sc=ACTION_SCHEMA[s.action]; return sc&&sc.category==='extract'; })){ showHighlightHint(); }
+}
+function showHighlightHint(){
+  $('highlightHintMsg').textContent = '🟢 대상 페이지에서 결과가 초록으로 표시됩니다.'
+    + (_targetWin && !_targetWin.closed ? '' : ' (대상 창이 닫혀있다면 다시 여세요)');
+  $('highlightHint').style.display = 'flex';
 }
 
 async function refreshCalib(){
@@ -691,8 +1055,18 @@ async function refreshCalib(){
   const s = await jget('/agent/session?op='+encodeURIComponent(_calibOp));
   $('calibConn').textContent = s.connected ? '🟢 연결됨' : '⚪ 연결 안 됨';
   const res = s.last_result;
-  // 클릭-픽 결과(셀렉터) 자동 반영
-  if(res && res.selector){ _lastPicked = res.selector; $('pickedSel').textContent = '픽: '+res.selector; if(!$('recHost').value && res.host) $('recHost').value = res.host; }
+  // 클릭-픽 결과(셀렉터) 자동 반영 — 무장된 필드가 있으면 거기로, 없으면 안내만.
+  if(res && res.selector && res.selector !== _lastPicked){
+    _lastPicked = res.selector;
+    $('pickedSel').textContent = '최근 픽: '+res.selector;
+    if(_pickTargetInput){
+      _pickTargetInput.value = res.selector;
+      _pickTargetInput.dispatchEvent(new Event('input'));
+    }
+    if(!$('recHost').value && res.host) $('recHost').value = res.host;
+    showToast('🎯 셀렉터 캡처됨: '+res.selector, true);
+    if(_pickTargetBtn){ _pickTargetBtn.classList.remove('on'); _pickTargetBtn=null; _pickTargetWrap=null; _pickTargetInput=null; }
+  }
   // 최신 액션 검증 메타
   const lv = (res && res.verify) || (res && res.payload) || {};
   $('calibResMeta').textContent = (res && res.action ? ('['+res.action+'] ') : '') + JSON.stringify(lv);
@@ -704,12 +1078,24 @@ async function refreshCalib(){
   $('calibResTable').innerHTML = (items&&items.length) ? h : '<tr><td class="mut">검증: '+esc(JSON.stringify(lv))+'</td></tr>';
 }
 
-function openTargetWindow(){ const u = $('calibUrl').value.trim(); if(u) window.open(u, '_blank'); }
+function openTargetWindow(){
+  const u = $('calibUrl').value.trim(); if(!u) return;
+  // 이름 있는 창으로 열어 재클릭 시 같은 창을 재사용(탭 난립 방지) + 화면 오른쪽에 나란히 배치.
+  const w = Math.min(980, Math.round(screen.availWidth*0.55));
+  const h = screen.availHeight;
+  const left = Math.max(0, screen.availWidth - w);
+  _targetWin = window.open(u, 'arachne_target', 'width='+w+',height='+h+',left='+left+',top=0');
+  if(_targetWin){ $('focusTargetBtn').disabled = false; try{ _targetWin.focus(); }catch(e){} }
+}
+function focusTargetWindow(){
+  if(_targetWin && !_targetWin.closed){ try{ _targetWin.focus(); }catch(e){} }
+  else { showToast('대상 창이 닫혀 있습니다 — "창 열기"로 다시 여세요', false); }
+}
 async function togglePick(){
   if(!_calibOp) return;
   _pickActive = !_pickActive;
   await jpost('/agent/pick?op='+encodeURIComponent(_calibOp), {on:_pickActive});
-  $('pickBtn').textContent = _pickActive ? '픽 중지' : '셀렉터 픽(페이지 클릭)';
+  if(!_pickActive && _pickTargetBtn){ _pickTargetBtn.classList.remove('on'); _pickTargetBtn=null; _pickTargetWrap=null; _pickTargetInput=null; }
 }
 
 async function saveRecipe(){
@@ -718,8 +1104,8 @@ async function saveRecipe(){
   const host = $('recHost').value.trim();
   if(!name){ $('recMsg').innerHTML='<span class="warn">이름 필요</span>'; return; }
   if(!host){ $('recMsg').innerHTML='<span class="warn">적용 대상 호스트 필요</span>'; return; }
-  const extract = _steps.filter(s=>s.action==='extract').pop() || null;
-  const steps = _steps.filter(s=>s.action!=='extract');
+  const extract = _steps.filter(s=>ACTION_SCHEMA[s.action]&&ACTION_SCHEMA[s.action].category==='extract').pop() || null;
+  const steps = _steps.filter(s=>!(ACTION_SCHEMA[s.action]&&ACTION_SCHEMA[s.action].category==='extract'));
   const body = {name, host, steps, extract};
   if(_editRecipeId) body.recipe_id = _editRecipeId;     // 불러온 레시피면 갱신
   const r = await jpost('/agent/recipes?op='+encodeURIComponent(_calibOp), body);
@@ -746,7 +1132,7 @@ async function loadRecipeToTimeline(rid){
   const r = await jget('/agent/recipes/'+encodeURIComponent(rid));
   _steps = (r.steps||[]).slice();
   if(r.extract) _steps.push(r.extract);
-  _editRecipeId = r.recipe_id; _editIdx=-1; $('addStepBtn').textContent='단계 추가';
+  _editRecipeId = r.recipe_id; _editIdx=-1;
   $('recName').value = r.name||''; $('recHost').value = r.host||'';
   renderSteps();
   $('recMsg').innerHTML='<span class="ok">불러옴: '+esc(r.name)+' — 수정 후 저장하면 같은 레시피 갱신</span>';

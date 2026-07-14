@@ -5,6 +5,43 @@
 버전은 [유의적 버전(SemVer)](https://semver.org/lang/ko/) `MAJOR.MINOR.PATCH`를 사용합니다.
 - **MAJOR**: 비호환(breaking) 변경 · **MINOR**: 하위호환 기능 추가 · **PATCH**: 하위호환 버그 수정.
 
+## [1.3.0] - 2026-07-14
+
+**교정 스텝 빌더 UX 표준화** — "클릭 이동 입력이 너무 불편함"이라는 UX 검토 피드백에서 도출한
+로드맵(Phase 0~3)을 전부 구현. `/ui` 교정 탭의 액션 폼·피킹 흐름을 재설계.
+
+### Added
+- **`ACTION_SCHEMA`(단일 소스)**: 액션별 필드 정의(라벨·타입·필수 여부)와 `toPayload`/
+  `fromPayload` 왕복 변환을 한 객체에 통합. 이전엔 `stepFormSpec()`(폼 렌더링)·`buildStep()`
+  (payload 생성)·`stepToForm()`(기존 값 복원) 세 함수가 액션별로 각자 분기해 arg/arg2/arg3/
+  arg4라는 포지셔널 필드의 의미가 액션마다 달랐다(같은 칸이 extract에선 "필드", scroll에선
+  "픽셀", wait에선 "밀리초").
+- **타입별 입력 위젯**: enum→세그먼트 컨트롤(scroll의 "끝까지/셀렉터/픽셀", wait의 "요소/
+  시간"처럼 텍스트로만 설명되던 "또는" 분기를 클릭 선택으로 대체), tags→칩 입력(추출 필드),
+  urllist→줄바꿈 textarea(frame_tour의 다중 URL), selector→인라인 "🎯 픽" 버튼 내장.
+- **인라인 편집**: 단계 행을 클릭하면 그 자리에서 펼쳐져 편집(기존엔 상단 "추가"용 폼을
+  "수정" 모드로 재사용해 시선이 위아래로 이동해야 했음).
+- **드래그 재정렬 + 복제**: 단계 행 드래그로 순서 변경(↑/↓ 버튼도 유지), "⎘" 버튼으로 단계 복제.
+- **빠른 시작 프리셋**: "스크롤 후 추출", "더보기 클릭 후 추출", "iframe 상세 추출" 3종 —
+  자주 쓰는 조합을 빈 셀렉터 스켈레톤으로 즉시 삽입.
+- **픽 후 자동 포커스 복귀**: "창 열기"로 연 대상 창에서 요소를 클릭하면 `window.opener.focus()`
+  로 관리자 창에 자동 복귀(가능한 경우) + 캡처된 셀렉터가 무장된 필드에 즉시 채워짐 + 토스트
+  확인. 대상 창은 이름 있는 창으로 열려 화면 오른쪽에 나란히 배치되고 재사용된다("🔎 대상
+  창 보기" 버튼으로 언제든 재포커스).
+- **라이브 하이라이트 안내**: 추출 계열 단계를 테스트/재생하면 대상 페이지의 매칭 요소가
+  이미 초록으로 표시되던 기존 동작(`markMatches`)에, "결과가 대상 페이지에 표시됨" 안내
+  배너 + "확인하기"(대상 창 포커스) 버튼을 추가해 놓치지 않게 함.
+- **교정 UI에 `frame_tour` 액션 추가**(기존엔 backend만 지원, UI 드롭다운에 없었음).
+
+### Fixed
+- "미입력" 경고가 `scroll by:800px`처럼 셀렉터가 필요 없는 정적 완결 액션에도 잘못 표시되던
+  버그(정적 필수 필드만 검사하도록 수정).
+
+### Changed
+- `tests/client/ts/ui_steps.test.ts`(GT-uistep)를 `ACTION_SCHEMA` 추출·검증으로 재작성
+  (구 `buildStep`/`stepFormSpec` 함수 제거에 따른 갱신, admin.py 실소스 추출 방식은 유지).
+- `loader.ts`의 `onPick()`에 `window.opener.focus()` 안전 호출 추가(opener 없으면 무해한 no-op).
+
 ## [1.2.1] - 2026-07-13
 
 **세그폴트 근본 수정** — 백그라운드 워커가 DB 작업 중일 때 취소되면 드물게 프로세스가
@@ -106,6 +143,7 @@
 - 완료 게이트 `scripts/verify.py`(pytest·ruff·mypy·bun·보안 AST). 라이선스 MIT.
 - 1차 목표는 내부·소규모 단일 노드. 단일 프로세스(인메모리 세션/큐) 한계는 의도된 경계이며 수평 확장은 인터페이스 교체로(`docs/specs/19_deployment_scaling.md`).
 
+[1.3.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.3.0
 [1.2.1]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.1
 [1.2.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.0
 [1.1.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.1.0

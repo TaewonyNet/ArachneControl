@@ -6,7 +6,11 @@ name = "arachne"
 #         MCP 서버 실등록(옵션) + MCP host allowlist 자동 강제 + 게이트 정밀도 개선.
 # 1.2.1 = 세그폴트 근본수정(D-worker-safe-cancel): 워커 DB 작업 중 취소 시 sqlite 커넥션
 #         C레벨 레이스(재현·확인 후 수정) — 안전한 지점(큐 대기)에서만 취소하도록 변경.
-version = "1.2.1"
+# 1.3.0 = 교정 스텝 빌더 UX 표준화: 액션별 arg/arg2/arg3/arg4 포지셔널 폼 → 선언적
+#         ACTION_SCHEMA(필드 정의+toPayload/fromPayload 단일 소스), 타입별 위젯(세그먼트·
+#         칩태그·urllist), 인라인 편집·드래그 재정렬·복제·프리셋, 픽 후 대상창→관리자 자동
+#         포커스 복귀. frame_tour를 교정 UI에 추가.
+version = "1.3.0"
 description = "Browser-session based dynamic control data collection system"
 readme = "README.md"
 requires-python = ">=3.10"
