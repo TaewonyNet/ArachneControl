@@ -56,7 +56,8 @@ if (!cid) {
 
 ## 4. 라우트 Contract
 ### `POST /agent/operators` — op 발급(설치)
-- 요청 `{label?}` → **200** `{op_id, bookmarklet}`(op 박힌 북마크릿 문자열). `operators` 등록. `install.html`이 호출해 개인 북마크릿 생성.
+- 요청 `{label?}` → **200** `{op_id, bookmarklet, bookmarklet_inline}`. `bookmarklet`=일반형(`<script src>`로 로더 로드), `bookmarklet_inline`=CSP 우회형(로더 전체를 본문에 직접 실행 — `D-csp-script-src`, `docs/00_ARCHITECTURE.md`). `operators` 등록. `install.html`이 호출해 개인 북마크릿 생성.
+- `GET /agent/operators`(admin 인증) — 등록된 operator 목록, 각 항목에 동일하게 `bookmarklet`/`bookmarklet_inline` 첨부.
 
 ### `GET /agent/loader.js?op=<op_id>`  (★#2 진입점)
 - 실행기 번들(JS, `application/javascript`) 반환. **op·서버 오리진을 JS에 주입**.

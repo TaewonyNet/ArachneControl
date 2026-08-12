@@ -23,11 +23,16 @@
 - **서버 동적 제어(v2 커맨드 인터프리터)** — 클라이언트는 제너릭 인터프리터, 서버가 타입 커맨드를
   발행해 통일 제어. 북마크릿 불변·서버만 갱신. 단일 소스 Pydantic → TS 타입 자동생성(ES2017, Node 무의존).
 - **클릭만으로 수집 레시피 작성(라이브 교정)** — `/ui`에서 페이지 요소를 클릭하면 셀렉터 자동 생성,
-  변형 액션 시퀀스(`click·drag·scroll·hover·wait·swipe`) → `extract` 레시피를 저장. `script` eval 금지(화이트리스트 경계).
+  변형 액션 시퀀스(`click·drag·scroll·hover·wait·swipe·type`) → `extract`/`read_clipboard`/`fetch_image`(실험적) 레시피를 저장. `script` eval 금지(화이트리스트 경계).
   단계별 인라인 편집·드래그 재정렬·프리셋·픽 후 자동 포커스 복귀(v1.3.0)로 폼 입력 마찰 최소화.
 - **iframe 페이지 제어 추출(v1.1.0)** — 목록→상세 이동형 사이트를 **최상위 내비게이션 없이** 순회 수집.
   `frame_extract`(같은 출처 상세를 숨김 iframe으로 추출)·`frame_tour`(전면 iframe 하나로 여러 상세를
   차례로 이동하며 추출) → 로더/세션 비단절. cross-origin은 클라·서버 이중 거부.
+- **CSP 우회형 인라인 북마크릿(실험적)** — 대상 사이트 `script-src`가 외부 `<script>` 로딩 자체를
+  막는 경우(도메인 화이트리스트·nonce/hash형 CSP, 예: github·twitter·paypal급) 로더 전체를 북마크릿
+  본문에 직접 실행해 로더 **기동**만은 우회(`javascript:` 실행 자체는 CSP 밖). 폴링(명령 수신) 채널까지
+  막힌 사이트는 화면 배너로 알림 — 실측·한계는 `docs/00_ARCHITECTURE.md`의 `D-csp-script-src` 참고,
+  더 강한 해법(브라우저 확장)은 계획 단계(`docs/specs/23_extension_bridge.md`, 미구현).
 - **무손실 적재** — 수신 즉시 write-ahead(동기 커밋 후 202) + `(task_id, stage)` 멱등 + 워커 전이.
   **재시작/크래시 후 기동 시 자동 복구**(정체분 무인개입 stored 전이).
 - **MCP 에이전트 제어(옵션, v1.2.0)** — 라이브 파이프를 실제 MCP 서버(`arachne[mcp]` extra,
@@ -119,7 +124,7 @@ ENABLE_TUNNEL=1 DB_URL="sqlite:////tmp/arachne.db" ARACHNE_PORT=8000 \
 |---|---|
 | **[`docs/95_MANUAL.md`](docs/95_MANUAL.md)** | **★ 운영·테스트 매뉴얼 — 모든 실행 명령의 단일 출처** |
 | [`docs/00_ARCHITECTURE.md`](docs/00_ARCHITECTURE.md) | 목표·NFR·컴포넌트·최상위 Contract·결정(D-id) |
-| [`docs/specs/`](docs/specs) | 모듈별 상세 스펙(설정·관측성·테스트·보안·식별·커맨드·교정·MCP·터널·저장·큐·클라·**iframe 페이지 제어(22)**) |
+| [`docs/specs/`](docs/specs) | 모듈별 상세 스펙(설정·관측성·테스트·보안·식별·커맨드·교정·MCP·터널·저장·큐·클라·**iframe 페이지 제어(22)**·**확장 통신 채널(23, 계획)**) |
 
 ## 개발
 

@@ -2,7 +2,7 @@
 
 외부 실사이트 의존 없이, 로컬 서버를 띄워 Arachne가
   ① 로그인(세션 게이트) 통과 후 보호 데이터에 접근하고
-  ② click/drag/scroll/hover/wait/swipe/extract 전 액션을 실 브라우저에서 제어하며
+  ② click/drag/scroll/hover/wait/swipe/type/extract 전 액션을 실 브라우저에서 제어하며
   ③ MCP run_recipe 도구가 그 파이프로 데이터를 수집
 하는지 결정적으로 검증한다. (localhost→localhost라 PNA 무관.)
 """
@@ -83,10 +83,11 @@ def _send(api_base: str, op: str, spec: dict) -> None:
 
 
 def test_login_gated_all_actions_GT_login(api_base: str, browser_page) -> None:
-    """GT-login: 로그인 후 7개 액션을 실 브라우저에서 제어하고 각 행위 검증 신호를 확인.
+    """GT-login: 로그인 후 9개 액션을 실 브라우저에서 제어하고 각 행위 검증 신호를 확인.
 
     click(dom 변화)·hover(하위 노출)·scroll(스크롤+노드)·drag(이동)·swipe(가로 스크롤)·
-    wait(충족)·extract(세션 게이트된 목록 N건)를 개별로 단언한다.
+    wait(충족)·type(입력+Enter 전송, "챗봇" 응답 렌더까지 확인)·
+    extract(세션 게이트된 목록 N건)를 개별로 단언한다.
     """
     op = _new_op(api_base, "login-actions")
     with serve() as site:
@@ -127,6 +128,19 @@ def test_login_gated_all_actions_GT_login(api_base: str, browser_page) -> None:
             _send(api_base, op, {"action": "extract", "selector": ".item", "fields": ["text", "href"]})
             v = _wait_action(api_base, op, "extract")["verify"]
             assert v["count"] == ITEM_COUNT, f"extract 게이트 목록 {ITEM_COUNT}건이어야. 실측={v.get('count')}"
+
+            # 8) type → 텍스트 입력 + Enter 전송 → 가짜 챗봇이 #out에 응답 렌더
+            _send(api_base, op, {"action": "type", "selector": "#q", "text": "안녕 그록", "submit": True})
+            v = _wait_action(api_base, op, "type")["verify"]
+            assert v["found"] == 1 and v["submitted"] is True, f"type 입력/전송 미검증: {v}"
+
+            # 9) extract로 응답 확인 — 서버가 넣은 텍스트가 실제로 페이지 상태에 반영됐는지
+            #    (네이티브 value setter가 controlled-input 흉내 로직을 실제로 통과했는지 증명).
+            #    직전 action이 "type"이라 _wait_action이 이 새 extract 결과를 정확히 구분해 기다린다
+            #    (동일 action명이 연속되면 이전 결과를 오탐할 수 있어 순서를 의도적으로 이렇게 둔다).
+            _send(api_base, op, {"action": "extract", "selector": "#out .reply", "fields": ["text"]})
+            v = _wait_action(api_base, op, "extract")["verify"]
+            assert v["count"] == 1 and v["sample"][0]["value"] == "안녕 그록", f"type→응답 왕복 미검증: {v}"
 
 
 def test_run_recipe_login_gated_GT_mcp(api_base: str, browser_page, monkeypatch) -> None:

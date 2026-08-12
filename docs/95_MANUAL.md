@@ -20,7 +20,12 @@ DB_URL="sqlite:////tmp/arachne.db" uv run uvicorn arachne.main:app --app-dir src
 
 **WebUI(`/ui`) 탭 — 코드·curl 불필요:**
 1. **현황** — 운영 북마크릿·등록 사이트·수집 데이터·처리/오류 + 사용 흐름.
-2. **북마크릿** — 생성(op_id + 초록 북마크릿 → 북마크 바 드래그) + 운영중 목록.
+2. **북마크릿** — 생성(op_id + 초록 북마크릿 2종 → 북마크 바 드래그) + 운영중 목록. 일반형은
+   `<script src>`로 로더를 불러오는 경량형(대부분 사이트에서 충분) — 대상 사이트 `script-src`가
+   외부 스크립트를 막으면(도메인 화이트리스트·nonce/hash형 CSP) 4초 뒤 "로더 연결 실패" `alert()`가
+   뜬다. 그럴 땐 **CSP 우회형**(로더 전체를 북마크릿 본문에 직접 실행)을 대신 쓴다 — 단, 로더
+   기동만 우회할 뿐 폴링(명령 수신)까지 막힌 사이트에선 화면 하단에 빨간 배너(`#__arachne_connfail`)
+   가 뜬다(재연결되면 자동으로 사라짐). 상세: `docs/00_ARCHITECTURE.md` `D-csp-script-src`.
 3. **교정** — 라이브 제어 콘솔(액션 타임라인 → 추출 레시피). ← 실수집 핵심(아래 전용 절).
 4. **사이트** — 호스트+셀렉터+필드 등록/수정/삭제(레시피 없이 단순 collect 발행용).
 5. **데이터** — 수집 데이터 op_id 필터 조회.
@@ -131,10 +136,14 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
 
 `/ui` → **교정** 탭(북마크릿 행의 "교정"). 변형 액션 시퀀스 → 추출 레시피를 만든다.
 1. 대상 페이지에서 북마크릿 클릭 → **🟢 연결됨**(어드민 교정창 떠 있는 동안만 폴링).
-2. **액션 타임라인**에 단계 추가 — `click`·`scroll`·`hover`·`wait`·`drag`·`swipe`(변형) → `extract`(목록)
-   또는 **`🪟 iframe 추출`**(`frame_extract`, 같은 출처 상세 URL) / **`🪟 iframe 전면 순회`**(`frame_tour`,
-   다중 상세). 액션을 고르면 그 액션에 맞는 입력칸만 나온다(v1.3.0, 액션마다 칸 의미가 다르던
-   구버전 폼 대신 스키마 기반 폼 — "빠른 시작" 프리셋 3종으로 자주 쓰는 조합을 즉시 추가 가능).
+2. **액션 타임라인**에 단계 추가 — `click`·`scroll`·`hover`·`wait`·`drag`·`swipe`·`type`(변형) →
+   `extract`·`read_clipboard`(실험적)·`fetch_image`(실험적, "🖼 바이너리 업로드" — 이미지 한정
+   아님, `img` 요소의 `src`만 있으면 어떤 바이너리든) 또는 **`🪟 iframe 추출`**(`frame_extract`,
+   같은 출처 상세 URL) / **`🪟 iframe 전면 순회`**(`frame_tour`, 다중 상세). 액션을 고르면 그
+   액션에 맞는 입력칸만 나온다(v1.3.0, 액션마다 칸 의미가 다르던 구버전 폼 대신 스키마 기반 폼
+   — "빠른 시작" 프리셋 3종으로 자주 쓰는 조합을 즉시 추가 가능). `fetch_image`가 성공하면
+   결과 카드 아래 **"바이너리 업로드 결과"** 패널에 blob_id·content-type·크기·다운로드 링크가
+   뜨고, 이미지면 미리보기까지 인라인 렌더된다.
    - 셀렉터는 필드 옆 **🎯 픽** 버튼으로 무장 후 **페이지 요소 클릭**(패턴 자동 캡처) 또는 직접 입력.
      캡처되면 무장된 칸에 바로 채워지고, "창 열기"로 연 대상 창이면 관리자 화면으로 자동 포커스
      복귀된다(Alt+Tab 불필요). 대상 창은 화면 오른쪽에 나란히 뜨고 재사용된다.
@@ -156,8 +165,16 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
   실측: 북마크릿 1회로 실 m.news.nate.com 최신뉴스 상위 10개를 전면 순회하며 본문 획득(`tests/e2e/test_live_nate_bookmarklet.py`, `-m live`).
 - 상세: [`docs/specs/22_frame_extract.md`](specs/22_frame_extract.md).
 
-보안 경계: 교정 액션은 **화이트리스트만**(`click/drag/scroll/hover/wait/swipe/extract/frame_extract/frame_tour`),
-`script`(eval) 금지. MCP `run_recipe`도 발행 시점에 각 step을 이 화이트리스트로 **재검증**한다.
+보안 경계: 교정 액션은 **화이트리스트만**(`click/drag/scroll/hover/wait/swipe/type/extract/read_clipboard/fetch_image/frame_extract/frame_tour`),
+`script`(eval) 금지 — `type`도 텍스트를 값으로만 입력칸에 채울 뿐 코드를 실행하지 않는다.
+`read_clipboard`(실험적)는 clipboard-read 권한 사전 승인 + 호출 시점 탭 포커스가 둘 다
+있어야만 동작 — 둘 다 브라우저가 강제하는 조건이라 자동화로 우회 불가.
+`fetch_image`(실험적)는 로그인 세션에 묶인 바이너리(이미지 한정 아님)를 로더가 쿠키 포함해서
+fetch한 뒤 `<img src>` GET 비콘으로 청크 분할 업로드(`GET /api/v1/blob-chunk.json`, D-blob-chunk
+— CSP `connect-src`가 막혀도 `img-src`는 통과하는 경우가 많아 항상 이 경로만 씀) — 운영자는
+`GET /agent/blob/{id}`(admin 인증)로 회수. (`POST /agent/blob`도 서버에 무인증으로 남아있지만
+로더는 호출하지 않음 — 향후 확장 브리지 전용, `docs/specs/23_extension_bridge.md`.)
+MCP `run_recipe`도 발행 시점에 각 step을 이 화이트리스트로 **재검증**한다.
 
 ---
 
@@ -170,6 +187,7 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
 | **관리 인증** | 기본 ON(자동 토큰, 콘솔 출력). fail-open 폐기 | 위 §🔐. 고정 토큰=`ADMIN_TOKEN` |
 | **토큰 노출** | 콘솔에만 출력, `/admin/logs` 미노출, timing-safe 비교 | 로그 파일 캡처로도 회수 불가 |
 | **`script` 커맨드(클라 eval)** | **기본 차단.** 로더 src에 `?allowScript=1` 명시 시에만 실행 | 아래 ⚠️ |
+| **`read_clipboard` 액션(실험적)** | 로더 src에 `?requestClipboard=1` 명시 시에만 시작 시 권한 프롬프트 유도 | 사람이 직접 "허용" 눌러야 함 |
 | **`beacon` 커맨드** | 송출 대상(`to`)을 **서버 오리진으로 제한**(임의 외부 exfil 차단) | 타 도메인 비콘은 드롭+경고 |
 | **`/agent/loader.js?op=`** | `op`를 화이트리스트 정규화(`op_<hex>`) — 반사형 JS 인젝션 차단 | 비정상 op는 `unknown` 폴백 |
 | **기동 자동 복구** | 재시작 시 `received`에 멈춘 수집을 자동으로 `stored` 전이(무손실) | 수동 `/admin/reprocess`도 유지 |
@@ -183,6 +201,13 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
 > escape-hatch는 신뢰 경계 전체를 서버로 끌어올린다(RCE 표면). 그래서 **기본 비활성**이며,
 > 정말 필요할 때만 운영자가 북마크릿/로더 `src`에 `&allowScript=1`을 직접 붙여 opt-in 한다.
 > 미허용 상태에서 `script` 커맨드가 오면 클라는 `console.warn` 후 무시한다.
+
+> ⚠️ **`read_clipboard` 액션(실험적) opt-in:** 클립보드는 다른 앱의 민감한 내용을 담고
+> 있을 수 있어 기본 비활성이다. 북마크릿/로더 `src`에 `&requestClipboard=1`을 붙이면 로더
+> 시작 시 `navigator.clipboard.readText()`를 1회 호출해 브라우저 네이티브 권한 프롬프트를
+> 띄운다 — 결과는 버리고 오직 프롬프트 노출용이며, 승인 여부는 전적으로 사람의 클릭에
+> 달려있다(자동화가 대신 누를 수 없음). 승인 후에도 `read_clipboard` 호출 시점에 그 탭이
+> 포커스 상태가 아니면 실패한다(`docs/specs/17_live_calibration.md` §2).
 
 ---
 
@@ -219,7 +244,7 @@ uv run python scripts/verify.py
 - assert 밀도 ≥ `min_assert_count` · 약한-단언 린트(GT 테스트가 강단언 보유)
 - **보안 사실검사**(AST): 엔드포인트 인증 가드 · 인증 secure-by-default · HMAC 死코드 부재 ·
   토큰 클라 비유출 · WebUI 토큰 영속 · MCP allowlist/scriptless/동시성 가드
-- 생성물 신선도(`commands.d.ts`·`loader.v2.js` 빌드 최신)
+- 생성물 신선도(`commands.d.ts`·`loader.v2.js`·`loader.v2.iife.js` 빌드 최신)
 
 `✅ VERIFY OK` + exit 0 이면 DoD 충족. 그 전에 VERSION 승격·done 선언 금지.
 
@@ -279,14 +304,16 @@ uv run pytest tests/e2e/test_e2e_mcp_server.py -v   # GT-mcp-server — 실 mcp 
 
 ---
 
-## 3. v2 클라이언트 빌드 (loader.v2.js)
+## 3. v2 클라이언트 빌드 (loader.v2.js · loader.v2.iife.js)
 
-`loader.ts`(인터프리터)를 수정했을 때만 재빌드. **산출물 `loader.v2.js`는 체크인**한다.
+`loader.ts`(인터프리터)를 수정했을 때만 재빌드. **산출물 둘 다 체크인**한다.
 
 ```bash
 bash scripts/build_client.sh
 ```
-순서: `gen_dts.py`(순수 파이썬 → `commands.d.ts`) → `ts/`에 복사 → `bun build` ES2017 → `src/arachne/client/loader.v2.js`.
+순서: `gen_dts.py`(순수 파이썬 → `commands.d.ts`) → `ts/`에 복사 → `bun build` ES2017 **ESM**
+`src/arachne/client/loader.v2.js`(`<script src>` 서빙용) → `bun build` ES2017 **IIFE**
+`src/arachne/client/loader.v2.iife.js`(CSP 우회형 인라인 북마크릿 임베딩용, D-csp-script-src).
 **v1 `loader.js`는 절대 덮어쓰지 않는다.**
 
 ### 타입 교차검증(선택, dev/CI)

@@ -60,6 +60,47 @@ class SwipeAction(BaseModel):
     distance: int | None = None
 
 
+class TypeAction(BaseModel):
+    """텍스트 입력(변형). input/textarea/contenteditable에 값을 채운다.
+
+    프레임워크(React 등) 제어 입력도 반영되도록 클라이언트가 네이티브 값 setter +
+    input 이벤트 디스패치로 실행한다(specs/17). `submit=True`면 입력 후 대상 요소에
+    Enter 키 이벤트를 추가로 디스패치한다(채팅형 UI의 일반적인 전송 트리거).
+    """
+
+    action: Literal["type"]
+    selector: str
+    text: str
+    submit: bool = False
+
+
+class ReadClipboardAction(BaseModel):
+    """클립보드 텍스트 읽기(terminal). navigator.clipboard.readText() 결과 반환.
+
+    실험적: 브라우저 clipboard-read 권한이 그 origin에 사전 승인되어 있어야 하고,
+    호출 시점에 해당 탭이 포커스 상태(document.hasFocus())여야 한다 — 둘 중 하나라도
+    아니면 실패를 회신한다(예외를 던지지 않고 verify.ok=False로 알림). 권한 승인은
+    브라우저 네이티브 프롬프트라 자동화가 대신 클릭할 수 없어 사람이 사전에 해둬야 한다.
+    """
+
+    action: Literal["read_clipboard"]
+
+
+class FetchImageAction(BaseModel):
+    """이미지 fetch + 서버 업로드(terminal, 실험적). <img> 요소의 (절대 URL로 정규화된)
+    `src`를 세션 쿠키 포함(`credentials:"include"`)해서 fetch한 뒤, 원본 바이트를 서버로
+    업로드한다.
+
+    로그인 세션에 묶인 이미지(URL만으로는 제3자가 접근 불가)를 가져오는 경로 — 로더가
+    이미 인증된 페이지 컨텍스트 안에서 실행되므로 쿠키가 자동으로 실린다. 서버는 받은
+    바이트를 op에 연결된 임시 블롭 스토어(휘발성, TTL)에 보관하고 `blob_id`를 회신한다.
+    """
+
+    action: Literal["fetch_image"]
+    selector: str
+    last: bool = False  # True면 selector에 매칭되는 요소 중 마지막(문서 순서) 것을 대상으로.
+
+
 class ExtractAction(BaseModel):
     """목록 추출(terminal)."""
 
@@ -108,7 +149,10 @@ Action = Annotated[
         HoverAction,
         WaitAction,
         SwipeAction,
+        TypeAction,
         ExtractAction,
+        ReadClipboardAction,
+        FetchImageAction,
         FrameExtractAction,
         FrameTourAction,
     ],
@@ -122,7 +166,8 @@ class _ActionParser(BaseModel):
 
 def parse_action(data: dict[str, Any]) -> (
     ClickAction | DragAction | ScrollAction | HoverAction | WaitAction
-    | SwipeAction | ExtractAction | FrameExtractAction | FrameTourAction
+    | SwipeAction | TypeAction | ExtractAction | ReadClipboardAction
+    | FetchImageAction | FrameExtractAction | FrameTourAction
 ):
     """dict → 검증된 Action 인스턴스. 비-화이트리스트(script 등)는 ValidationError."""
     return _ActionParser(root=data).root  # type: ignore[arg-type,return-value]
@@ -130,6 +175,6 @@ def parse_action(data: dict[str, Any]) -> (
 
 # 교정에서 허용되는 액션명(경계 명문화)
 ALLOWED_ACTIONS = frozenset({
-    "click", "drag", "scroll", "hover", "wait", "swipe", "extract",
-    "frame_extract", "frame_tour",
+    "click", "drag", "scroll", "hover", "wait", "swipe", "type", "extract",
+    "read_clipboard", "fetch_image", "frame_extract", "frame_tour",
 })

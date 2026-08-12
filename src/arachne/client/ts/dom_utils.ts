@@ -71,6 +71,13 @@ export function extractItems(selector: string, fields: string[], root?: Document
                 value = (el as HTMLAnchorElement).href || null;
             } else if (field === "value") {
                 value = (el as HTMLInputElement).value || null;
+            } else if (field === "img_loaded") {
+                // el 자신이 img가 아니면 하위 첫 img 기준(예: fetch_image 대상 컨테이너).
+                // 실측: Grok 이미지 생성 응답은 <img>가 DOM에 먼저 삽입되고 바이트 로드가
+                // 나중에 끝난다 — 텍스트 안정성만으로는 "생성 시작 직전"과 "완료"를 구분 못한다
+                // (같은 문구가 반복됨). complete && naturalWidth>0로 실제 로드 완료를 본다.
+                var imgEl = (el.tagName === "IMG" ? el : el.querySelector("img")) as HTMLImageElement | null;
+                value = imgEl && imgEl.complete && imgEl.naturalWidth > 0 ? "1" : "0";
             } else {
                 value = el.getAttribute(field);
             }

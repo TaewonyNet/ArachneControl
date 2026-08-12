@@ -17,7 +17,26 @@ import type { Item } from "./dom_utils";
 // op / 서버오리진 — 자기 <script src>에서 파싱 (서버 템플릿 주입 안 함)
 // ---------------------------------------------------------------------------
 
-function resolveScriptMeta(): { origin: string; op: string; allowScript: boolean } {
+interface InlineMeta {
+    origin: string;
+    op: string;
+    allowScript?: boolean;
+    requestClipboard?: boolean;
+}
+
+function resolveScriptMeta(): { origin: string; op: string; allowScript: boolean; requestClipboard: boolean } {
+    // 인라인 북마크릿 경로(D-csp-script-src 대응): <script src> 없이 로더 전체를
+    // 북마크릿 본문에 직접 실행하는 경우(대상 사이트 script-src가 외부 스크립트 태그를
+    // 막을 때), document.currentScript가 없다 — 북마크릿이 실행 직전에 심어둔
+    // window.__ARACHNE_INLINE__ 을 최우선으로 쓴다(있으면 src 파싱 자체를 건너뜀).
+    var inline = (window as unknown as { __ARACHNE_INLINE__?: InlineMeta }).__ARACHNE_INLINE__;
+    if (inline && inline.origin && inline.op) {
+        return {
+            origin: inline.origin, op: inline.op,
+            allowScript: inline.allowScript === true, requestClipboard: inline.requestClipboard === true,
+        };
+    }
+
     var src = "";
     // document.currentScript 우선 (모던 브라우저)
     var cs = document.currentScript as HTMLScriptElement | null;
@@ -35,16 +54,31 @@ function resolveScriptMeta(): { origin: string; op: string; allowScript: boolean
     // 보안 opt-in: script 커맨드(임의 JS 실행)는 로더 src에 ?allowScript=1 이
     // 명시된 경우(운영자가 북마크릿에 직접 박은 경우)에만 활성. 기본 비활성.
     var allow = false;
+    // opt-in: read_clipboard 액션(실험적)을 쓰려면 clipboard-read 권한이 그 origin에
+    // 사전 승인돼 있어야 한다. 로더 src에 ?requestClipboard=1 이 명시된 경우에만, 시작
+    // 시점(북마크릿 클릭의 user-activation 윈도 안)에 1회 읽기를 시도해 브라우저 네이티브
+    // 권한 프롬프트를 띄운다 — 결과는 버리고 오직 프롬프트 노출용. 기본 비활성(불필요한
+    // 사이트에서 뜬금없이 권한 팝업이 뜨지 않도록).
+    var reqClip = false;
     try {
-        if (src) { allow = new URL(src).searchParams.get("allowScript") === "1"; }
-    } catch (e) { /* 파싱 실패 = 비활성 유지 */ }
-    return { origin: meta.origin, op: meta.op, allowScript: allow };
+        if (src) {
+            var u = new URL(src);
+            allow = u.searchParams.get("allowScript") === "1";
+            reqClip = u.searchParams.get("requestClipboard") === "1";
+        }
+    } catch (e) { /* 파싱 실패 = 둘 다 비활성 유지 */ }
+    return { origin: meta.origin, op: meta.op, allowScript: allow, requestClipboard: reqClip };
 }
 
 var _meta = resolveScriptMeta();
 var SERVER_ORIGIN: string = _meta.origin;
 var SCRIPT_OP: string = _meta.op;
 var ALLOW_SCRIPT: boolean = _meta.allowScript;
+
+if (_meta.requestClipboard && navigator.clipboard && navigator.clipboard.readText) {
+    // 결과는 버림 — 오직 권한 프롬프트를 사용자 앞에 띄우기 위한 1회성 호출.
+    navigator.clipboard.readText().catch(function() { /* 거부/미허용 — 조용히 무시 */ });
+}
 
 // ---------------------------------------------------------------------------
 // 식별 헬퍼 — client_id(도메인별 익명 세션) · task_id(수집 단위)
@@ -345,6 +379,84 @@ interface ActionSpec {
     wait_ms?: number;
     urls?: string[];
     dwell_ms?: number;
+    text?: string;
+    submit?: boolean;
+    last?: boolean;
+}
+
+// input/textarea에 텍스트를 채운다. React 등 프레임워크의 controlled input은
+// el.value = text만으로는 내부 상태가 갱신되지 않으므로, 네이티브 프로토타입의
+// value setter를 직접 호출한 뒤 input 이벤트를 디스패치해 프레임워크가 감지하게 한다.
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, text: string): void {
+    var proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    var desc = Object.getOwnPropertyDescriptor(proto, "value");
+    if (desc && desc.set) {
+        desc.set.call(el, text);
+    } else {
+        el.value = text;
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+// contenteditable 요소(일부 채팅 UI)에 텍스트를 채운다.
+function setContentEditableValue(el: HTMLElement, text: string): void {
+    el.focus();
+    var sel = window.getSelection();
+    if (sel) {
+        var range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+    }
+    var inserted = document.execCommand && document.execCommand("insertText", false, text);
+    if (!inserted) {
+        el.textContent = text;
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    }
+}
+
+// Enter 키 이벤트(keydown/keypress/keyup)를 대상 요소에 디스패치(채팅형 UI 전송 트리거).
+function dispatchEnterKey(el: HTMLElement): void {
+    ["keydown", "keypress", "keyup"].forEach(function(type) {
+        el.dispatchEvent(new KeyboardEvent(type, {
+            key: "Enter", code: "Enter", bubbles: true, cancelable: true,
+        }));
+    });
+}
+
+// ArrayBuffer → base64. String.fromCharCode.apply(null, hugeArray)는 큰 배열에서
+// 콜스택을 넘길 수 있어 8192바이트씩 나눠 처리한다.
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+    var bytes = new Uint8Array(buf);
+    var binary = "";
+    var step = 8192;
+    for (var i = 0; i < bytes.length; i += step) {
+        var sub = bytes.subarray(i, i + step);
+        binary += String.fromCharCode.apply(null, Array.prototype.slice.call(sub));
+    }
+    return btoa(binary);
+}
+
+// fetch_image 실험적 액션의 업로드 경로 — <img> GET 비콘을 여러 조각으로 나눠 순차
+// 전송(HTTP/2 헤더 크기 실측 상한 ~65KB 대비 여유 있게 CHUNK_B64_CHARS로 자른다).
+// 서버(/api/v1/blob-chunk.json)가 idx/total로 재조립한다.
+function uploadImageChunked(buf: ArrayBuffer, contentType: string): void {
+    var CHUNK_B64_CHARS = 30000;
+    var b64 = arrayBufferToBase64(buf);
+    var total = Math.max(1, Math.ceil(b64.length / CHUNK_B64_CHARS));
+    var uploadId = randHex(8);
+    function sendChunk(i: number): void {
+        if (i >= total) { return; }
+        var chunk = b64.slice(i * CHUNK_B64_CHARS, (i + 1) * CHUNK_B64_CHARS);
+        var img = new Image();
+        img.src = SERVER_ORIGIN + "/api/v1/blob-chunk.json?op=" + encodeURIComponent(SCRIPT_OP)
+            + "&upload_id=" + uploadId + "&idx=" + i + "&total=" + total
+            + "&content_type=" + encodeURIComponent(contentType)
+            + "&data=" + encodeURIComponent(chunk);
+        setTimeout(function() { sendChunk(i + 1); }, 20);
+    }
+    sendChunk(0);
 }
 
 function handleControl(cmds: ControlCmd[]): void {
@@ -425,11 +537,73 @@ function executeAction(spec: ActionSpec): void {
         executeDrag(spec);
     } else if (a === "swipe" && spec.selector) {
         executeSwipe(spec);
+    } else if (a === "type" && spec.selector) {
+        var tel = document.querySelector(spec.selector) as HTMLElement | null;
+        var text = spec.text || "";
+        var filled = false;
+        if (tel && (tel.tagName === "INPUT" || tel.tagName === "TEXTAREA")) {
+            setNativeValue(tel as HTMLInputElement | HTMLTextAreaElement, text);
+            filled = true;
+        } else if (tel && tel.isContentEditable) {
+            setContentEditableValue(tel, text);
+            filled = true;
+        }
+        // 입력 이벤트 처리 후 Enter를 보낸다 — 즉시 디스패치하면 프레임워크(React 등)가
+        // 아직 "전송 가능" 상태로 갱신하기 전이라 Enter가 무시되는 앱이 있다(실측: Grok
+        // 웹의 Tiptap/ProseMirror 에디터에서 재현). 다음 프레임 이후로 지연시켜 프레임워크의
+        // 상태 갱신을 기다린다.
+        if (filled && tel && spec.submit) {
+            setTimeout(function() { dispatchEnterKey(tel as HTMLElement); }, 150);
+        }
+        setTimeout(function() {
+            sendActionResult("type", { found: filled ? 1 : 0, submitted: !!(filled && spec.submit) });
+        }, filled && spec.submit ? 350 : 200);
     } else if (a === "extract" && spec.selector) {
         var matched = document.querySelectorAll(spec.selector).length;  // 요소 수(행위 검증 지표)
         var items = extractItems(spec.selector, spec.fields || ["text", "href"]);
         markMatches(spec.selector);
         sendActionResult("extract", { count: matched, items: items.length, sample: items.slice(0, 40) });
+    } else if (a === "read_clipboard") {
+        // 실험적: clipboard-read 권한 사전 승인 + 탭 포커스 필요(둘 다 아니면 실패 회신).
+        var nav = navigator as Navigator & { clipboard?: { readText?: () => Promise<string> } };
+        if (nav.clipboard && nav.clipboard.readText) {
+            nav.clipboard.readText().then(function(text) {
+                sendActionResult("read_clipboard", { ok: true, text: text, focused: document.hasFocus() });
+            }).catch(function(e) {
+                sendActionResult("read_clipboard", {
+                    ok: false, error: String((e && e.message) || e), focused: document.hasFocus(),
+                });
+            });
+        } else {
+            sendActionResult("read_clipboard", { ok: false, error: "clipboard API 미지원", focused: document.hasFocus() });
+        }
+    } else if (a === "fetch_image" && spec.selector) {
+        // 실험적: <img>의 절대 src를 세션 쿠키 포함(same-origin/CORS-credentialed)해서
+        // fetch — 대상 사이트 자기 도메인(assets.grok.com 등)이라 보통 connect-src에
+        // 포함돼 허용된다. 받은 바이트는 fetch() POST가 아니라 <img> GET 비콘(청크 분할)
+        // 으로 서버에 올린다 — 실측(grok.com): connect-src는 외부 도메인 fetch를
+        // 차단하지만 img-src는 https: 와일드카드라 GET 비콘은 통과한다.
+        // last=true면 매칭 요소 중 마지막(문서 순서) 것을 대상으로 — 대화형 UI에서 최신
+        // 메시지의 이미지를 집어야 할 때, querySelector 기본(첫 매칭)은 옛 메시지를 잡는다.
+        var imatches = document.querySelectorAll(spec.selector);
+        var iel = (spec.last ? imatches[imatches.length - 1] : imatches[0]) as HTMLImageElement | undefined;
+        if (!iel || !iel.src) {
+            sendActionResult("fetch_image", { ok: false, error: "이미지 요소를 찾지 못함", stage: "select" });
+        } else {
+            var imgUrl = iel.src;
+            fetch(imgUrl, { credentials: "include" }).then(function(resp) {
+                if (!resp.ok) { throw new Error("HTTP " + resp.status); }
+                var ct = resp.headers.get("content-type") || "application/octet-stream";
+                return resp.arrayBuffer().then(function(buf) {
+                    uploadImageChunked(buf, ct);
+                });
+            }).catch(function(e) {
+                sendActionResult("fetch_image", {
+                    ok: false, stage: "download",
+                    error: String((e && e.name) || "") + ": " + String((e && e.message) || e),
+                });
+            });
+        }
     } else if (a === "frame_extract" && spec.selector && spec.url) {
         executeFrameExtract(spec);
     } else if (a === "frame_tour" && spec.selector && spec.urls && spec.urls.length) {
@@ -644,16 +818,46 @@ var _pollRate = POLL_FAST;
     schedulePoll();  // 콜백마다 다음 폴 예약 → 끊기지 않음
 };
 
+// 폴링(JSONP `<script src>`)은 대상 사이트 script-src가 외부 도메인을 막으면 실패한다
+// (D-csp-script-src — 인라인 북마크릿도 로더 "실행"만 우회할 뿐 이 폴링까지는 못 뚫는다).
+// 연속 실패를 세어 사람이 알아챌 수 있게 화면에 배너로 알린다 — 조용히 죽는 대신.
+var POLL_FAIL_BANNER_THRESHOLD = 3;
+var _pollFailCount = 0;
+var _connFailShown = false;
+
+function showConnFailBanner(): void {
+    if (document.getElementById("__arachne_connfail")) { return; }
+    var b = document.createElement("div");
+    b.id = "__arachne_connfail";
+    b.textContent = "⚠ Arachne 서버와 통신할 수 없습니다 — 이 사이트의 CSP가 통신을 막고 있을 수 있습니다.";
+    b.style.cssText = "position:fixed;bottom:0;left:0;right:0;z-index:2147483647;"
+        + "background:#d93025;color:#fff;padding:8px 12px;font:14px sans-serif;text-align:center;";
+    uiHost().appendChild(b);
+}
+
+function hideConnFailBanner(): void {
+    var b = document.getElementById("__arachne_connfail");
+    if (b && b.parentNode) { b.parentNode.removeChild(b); }
+    _connFailShown = false;
+}
+
 function doPoll(): void {
     var s = document.createElement("script");
     s.src = SERVER_ORIGIN + "/agent/poll.js?op=" + encodeURIComponent(SCRIPT_OP)
         + "&cb=" + _pollCb;
     s.onload = function() {
+        _pollFailCount = 0;
+        if (_connFailShown) { hideConnFailBanner(); }  // 재연결 성공 — 오래된 실패 배너 정리
         if (s.parentNode) { s.parentNode.removeChild(s); }
     };
     s.onerror = function() {
         if (s.parentNode) { s.parentNode.removeChild(s); }
-        schedulePoll();  // 실패해도 폴링 유지
+        _pollFailCount++;
+        if (_pollFailCount >= POLL_FAIL_BANNER_THRESHOLD && !_connFailShown) {
+            _connFailShown = true;
+            showConnFailBanner();
+        }
+        schedulePoll();  // 실패해도 폴링 유지(재연결 가능성 대비)
     };
     uiHost().appendChild(s);
 }

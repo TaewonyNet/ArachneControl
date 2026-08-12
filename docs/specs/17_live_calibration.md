@@ -44,13 +44,31 @@
 | `hover` | `{selector}` | 변형 |
 | `wait` | `{ms?: int, until?: selector}` | 변형 |
 | `swipe` | `{selector, direction, times, distance?}` | 변형(슬라이딩 리스트/캐러셀 N회) |
+| `type` | `{selector, text, submit?: bool}` | 변형 — input/textarea/contenteditable에 텍스트 입력(v1.4.0) |
 | `extract` | `{selector, fields[]}` | **추출(terminal)** |
+| `read_clipboard` | `{}` | **추출(terminal, 실험적)** — `navigator.clipboard.readText()` 회신. 권한 사전승인+탭 포커스 필요 |
+| `fetch_image` | `{selector, last?: bool}` | **추출(terminal, 실험적)** — `<img>` src를 세션 쿠키 포함 fetch(이미지 한정 아님) → `<img>` GET 비콘 청크 업로드(`GET /api/v1/blob-chunk.json`), `blob_id` 회신. `last:true`면 매칭 요소 중 마지막(문서 순서)을 대상으로 |
 | `frame_extract` | `{url, selector, fields[], wait_ms?}` | **추출(terminal)** — 같은 출처 상세를 숨김 iframe으로(`specs/22`, v1.1.0) |
 | `frame_tour` | `{urls[], selector, fields[], dwell_ms?, wait_ms?}` | **추출(terminal)** — 전면 iframe 하나로 여러 상세 순차 순회(`specs/22`, v1.1.0) |
 
 - 단일 진실원 = Python Pydantic `Action` union(`domain/actions.py`) → 발행 전 `parse_action` 검증.
-- `script` 등 비-화이트리스트는 교정에서 **거부**(422, 경계). 허용 = `ALLOWED_ACTIONS`(9종).
+- `script` 등 비-화이트리스트는 교정에서 **거부**(422, 경계). 허용 = `ALLOWED_ACTIONS`(12종).
 - **`frame_extract`/`frame_tour`(iframe 페이지 제어)**: 최상위 문서 이동 없이 같은 출처 상세를 추출해 세션 비단절. cross-origin은 클라·서버 이중 거부(`specs/22`).
+- **`type`(D-type-action, v1.4.0)**: input/textarea는 네이티브 값 setter + `input`/`change` 이벤트로,
+  contenteditable은 `document.execCommand("insertText")`(폴백: textContent+InputEvent)로 값을 채운다 —
+  React 등 프레임워크의 controlled input도 실제 상태가 갱신되도록. `submit:true`면 대상 요소에
+  Enter 키 이벤트(keydown/keypress/keyup)를 추가 디스패치(채팅형 UI의 일반적 전송 트리거). 여전히
+  `script`/`eval`은 노출하지 않는다 — 텍스트는 값으로만 주입되고 코드로 실행되지 않는다(교정 경계 유지).
+- **`fetch_image`(실험적, D-fetch-image·D-blob-chunk)**: 로그인 세션에 묶여 URL만으로는 제3자가
+  접근할 수 없는 바이너리(이미지 한정 아님 — `img` 요소의 `src`만 있으면 됨, 예: 서명된 애셋 URL)
+  를 가져오기 위한 경로. 로더가 이미 인증된 페이지 컨텍스트 안에서
+  `fetch(imgEl.src, {credentials:"include"})`를 실행하므로 쿠키가 자동으로 실린다 — 받은 바이트는
+  **항상** base64 청크로 나눠 `<img src>` GET 비콘(`GET /api/v1/blob-chunk.json?op=&upload_id=&idx=&total=&content_type=&data=`)
+  으로 서버에 전송하고(실측: connect-src가 fetch를 막아도 img-src는 여는 사이트가 흔함), 서버는
+  `idx`/`total`로 재조립해(`BlobStore.add_chunk`) op-스코프 임시 블롭 스토어(휘발성, TTL 10분,
+  `adapters/blob_store.py`)에 보관 후 `blob_id`를 `last_result`에 기록한다. 운영자/브리지는
+  `GET /agent/blob/{blob_id}?op=`(admin 인증)로 내려받는다. (`POST /agent/blob`도 서버엔 무인증으로
+  남아있지만 로더는 호출하지 않음 — 직접 API 클라이언트·향후 확장 브리지 전용, `specs/23` §4.)
 
 ## 3. 행위 검증 (각 액션 실행 후 회신)
 
@@ -62,7 +80,10 @@
 | hover | `child_delta`(하위 노출 수) |
 | wait | `satisfied` |
 | swipe | `scroll_delta` · `scroll_left` · `times` |
+| type | `found`(대상 요소 발견 여부) · `submitted`(Enter 디스패치 여부) |
 | extract | `count`(요소 수) · `items` · `sample`(상위 N건) |
+| read_clipboard | `ok` · `text`(성공 시) 또는 `error`(실패 시) · `focused`(호출 시점 탭 포커스 여부) |
+| fetch_image | (성공 시 서버가 업로드 처리 중 직접 기록) `ok` · `blob_id` · `content_type` · `size` — 실패 시에만 클라가 `ok:false` · `error` 회신 |
 
 → "클릭이 진짜 먹었나"를 **DOM 변화로 증명**. 어드민에 ✅/❌ + 변화 표시.
 
@@ -73,6 +94,9 @@
 | GET | `/agent/poll.js?op=&cb=` | (loader) 대기 액션 JSONP 수신. 대기 없고 어드민 이탈이면 `{cmd:"idle"}` |
 | POST | `/agent/action?op=` | (UI) 타입 액션 1개 투입(검증 후 큐 적재) |
 | GET | `/api/v1/action-result.json?envelope=` | (loader) 액션 실행 + 행위 검증 결과 회신 |
+| GET | `/api/v1/blob-chunk.json?op=&upload_id=&idx=&total=&content_type=&data=` | (loader) `fetch_image` 청크 업로드(`<img src>` GET 비콘, action-result와 동일 신뢰 경계) — 로더가 실제로 쓰는 경로 |
+| POST | `/agent/blob?op=` | (직접 API 클라이언트) 바이너리 직접 업로드(공개, action-result와 동일 신뢰 경계) — 로더는 호출하지 않음, 향후 확장 브리지 전용(`specs/23`) |
+| GET | `/agent/blob/{blob_id}?op=` | (운영자/브리지) 업로드된 블롭 내려받기(admin 인증) |
 | GET | `/agent/session?op=` | (UI) 연결·최신 검증·`last_extract`·규칙·히스토리. **호출이 admin_active 갱신** |
 
 - **fast/slow 하트비트(절대 죽지 않음):** loader는 항상 폴링하되, `idle` 수신 시 **느린 하트비트
@@ -137,8 +161,16 @@ recipes(recipe_id PK, site_id, host, name, steps_json, extract_json, created_by_
 - **GT-recipe**: 사이트당 다중·단건·**host 저장·삭제**·7종 액션 복합 라운드트립.
 - **GT-pipe**: 투입→폴링→결과→세션·히스토리 + **다중 액션 순서 보존**.
 - **GT-calib**(실브라우저): 로더 주입→폴링 실행→검증→extract 미리보기. **GT-uistep**(bun): UI
-  `ACTION_SCHEMA`(9종 액션의 toPayload/fromPayload 왕복 + 필드 정의 + stepArgSummary 경고 로직).
+  `ACTION_SCHEMA`(12종 액션의 toPayload/fromPayload 왕복 + 필드 정의 + stepArgSummary 경고 로직).
 - **GT-https·GT-tunnel**: self-signed 인증서 + cloudflared URL 파싱. **(live)** 서버+터널+실 네이트.
+- **GT-blob**(`tests/integration/test_blob.py`): `POST /agent/blob` 직접 업로드→조회 왕복, op-스코프
+  거부, 404, 413. **GT-blob-store**(`tests/unit/test_blob_store.py`): `BlobStore.add_chunk` 청크
+  재조립 단위테스트(정상·순서 뒤바뀜·op 불일치·손상 base64·용량 초과·`total` 불일치 회귀).
+- **GT-csp-inline**(`tests/e2e/test_e2e_inline_bookmarklet_csp.py`, 실브라우저+로컬 CSP 픽스처):
+  인라인 북마크릿의 한계(로더는 뜨나 폴링은 막힘) + 워치독(`alert`)·배너(`#__arachne_connfail`)
+  검증(`D-csp-script-src`). `fetch_image` 청크 업로드가 `connect-src` 제한 하에서도 동작함은
+  로컬 검증됐으나(실브라우저 픽스처) 이 저장소엔 별도 Golden Test로 등록돼 있지 않음 —
+  `GT-blob`/`GT-blob-store`가 서버 측(재조립·저장) 로직을 커버.
 - **GT-ui-token**(실브라우저): URL `?token=` 1회 → localStorage 저장 → URL 없이 재방문 시
   복원·자동 첨부로 admin 200, 저장본 제거 시 401(영속이 유일 출처임을 증명).
   - **URL 제거**: `?token=` 진입 후 `page.url`에 토큰 미잔존(주소창·로그 유출 방지).

@@ -192,30 +192,36 @@ def check_gt_mapping(manifest: dict) -> None:
         record(PASS, "GT 매핑 깊이", "모든 GT-id가 강단언 테스트에 매핑")
 
 
-def check_loader_fresh() -> None:
-    """loader.v2.js 빌드 신선도: loader.ts 재빌드본과 체크인본 일치(rebuild 깜빡 적발).
-    bun 없으면 skip — 사람이 '재빌드 기억'할 필요 없게 게이트가 강제(무유지보수)."""
-    if shutil.which("bun") is None:
-        record(PASS, "loader.v2.js 빌드 신선도", "skipped(bun 없음)")
-        return
+def _check_bundle_fresh(label: str, fmt: str, built: Path) -> None:
     import tempfile
     src = SRC / "client" / "ts" / "loader.ts"
-    built = SRC / "client" / "loader.v2.js"
-    tmp = Path(tempfile.gettempdir()) / "loader_freshcheck.js"
+    tmp = Path(tempfile.gettempdir()) / f"loader_freshcheck_{fmt}.js"
     proc = subprocess.run(
-        ["bun", "build", str(src), "--outfile", str(tmp), "--target", "browser", "--format", "esm"],
+        ["bun", "build", str(src), "--outfile", str(tmp), "--target", "browser", "--format", fmt],
         cwd=ROOT, capture_output=True,
     )
     if proc.returncode != 0:
-        record(FAIL, "loader.v2.js 빌드 신선도", "bun build 실패")
+        record(FAIL, label, "bun build 실패")
         return
     a = tmp.read_text(encoding="utf-8") if tmp.exists() else ""
     b = built.read_text(encoding="utf-8") if built.exists() else ""
     tmp.unlink(missing_ok=True)
     if a == b:
-        record(PASS, "loader.v2.js 빌드 신선도", "최신")
+        record(PASS, label, "최신")
     else:
-        record(FAIL, "loader.v2.js 빌드 신선도", "stale — `bash scripts/build_client.sh` 필요")
+        record(FAIL, label, "stale — `bash scripts/build_client.sh` 필요")
+
+
+def check_loader_fresh() -> None:
+    """loader.v2.js·loader.v2.iife.js 빌드 신선도: loader.ts 재빌드본과 체크인본 일치
+    (rebuild 깜빡 적발). bun 없으면 skip — 사람이 '재빌드 기억'할 필요 없게 게이트가
+    강제(무유지보수). iife 산출물은 인라인 북마크릿(D-csp-script-src) 임베딩용."""
+    if shutil.which("bun") is None:
+        record(PASS, "loader.v2.js 빌드 신선도", "skipped(bun 없음)")
+        record(PASS, "loader.v2.iife.js 빌드 신선도", "skipped(bun 없음)")
+        return
+    _check_bundle_fresh("loader.v2.js 빌드 신선도", "esm", SRC / "client" / "loader.v2.js")
+    _check_bundle_fresh("loader.v2.iife.js 빌드 신선도", "iife", SRC / "client" / "loader.v2.iife.js")
 
 
 def check_endpoint_auth(manifest: dict) -> None:

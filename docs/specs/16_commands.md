@@ -4,7 +4,8 @@
 TS 타입 생성 + 커맨드 발행. 클라 = 제너릭 인터프리터.
 **해소:** "북마크릿 업데이트 지옥" — 로직을 클라에서 제거, 전부 서버 커맨드로.
 
-> v1(현 `loader.js`의 `payload.script` eval)을 **대체**하는 목표 모델. 북마크릿은 v1·v2 동일(순수 로더, 불변).
+> v1(현 `loader.js`의 `payload.script` eval)을 **대체**하는 목표 모델. 북마크릿은 기본적으로 v1·v2 동일(순수 로더, 불변) — 단 v2엔 인라인 형태(D-csp-script-src)가
+추가로 있다. 상세: `docs/00_ARCHITECTURE.md` `D-csp-script-src`.
 
 ---
 
@@ -72,6 +73,12 @@ window._aaq.push = (c: Command) => { handlers[c.cmd]?.(c); };  // 로드 후 즉
 - **`script` opt-in (D-script-optin):** `handleScript`는 **기본 no-op**. 로더 자기 `src`의
   `?allowScript=1`(운영자가 북마크릿/로더 URL에 직접 명시)일 때만 `new Function(code)()` 실행.
   미허용 시 `console.warn` 후 무시. → "광범위 eval"을 구조적으로 비활성, 필요 시에만 명시 opt-in.
+- **`requestClipboard` opt-in (실험적, `read_clipboard` 액션용):** 로더 자기 `src`에
+  `?requestClipboard=1`이 명시된 경우에만, 로더 초기화 시점(북마크릿 클릭의 user-activation
+  윈도 안)에 `navigator.clipboard.readText()`를 1회 호출한다 — 결과는 버리고 오직 브라우저
+  네이티브 clipboard-read **권한 프롬프트를 사용자 앞에 띄우는 용도**. 기본 비활성(대부분
+  사이트는 클립보드가 불필요 — 뜬금없는 권한 팝업 방지). 사람이 그 프롬프트에서 직접
+  "허용"을 눌러야 승인되며, 자동화가 대신 누를 수 없다.
 - **`beacon` 오리진 제한 (D-beacon-origin):** `handleBeacon`은 `c.to`가 `SERVER_ORIGIN`으로
   시작할 때만 전송. 타 오리진은 드롭+경고 → 페이지 데이터의 임의 외부 exfil 채널 차단.
 - **중복 주입 가드 (D-client-crypto):** 같은 페이지에 v2 로더가 두 번 들어와도 자가

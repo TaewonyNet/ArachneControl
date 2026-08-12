@@ -5,6 +5,40 @@
 버전은 [유의적 버전(SemVer)](https://semver.org/lang/ko/) `MAJOR.MINOR.PATCH`를 사용합니다.
 - **MAJOR**: 비호환(breaking) 변경 · **MINOR**: 하위호환 기능 추가 · **PATCH**: 하위호환 버그 수정.
 
+## [Unreleased]
+
+### Added
+- **`type` 액션**: input/textarea/contenteditable에 텍스트 입력(변형). `submit:true`면 Enter 키
+  이벤트 추가 디스패치(채팅형 UI 전송 트리거). 텍스트는 값으로만 주입 — `script`/`eval` 노출 없음.
+- **`read_clipboard` 액션(실험적)**: `navigator.clipboard.readText()` 결과 회신. `?requestClipboard=1`
+  opt-in + 클립보드 권한 사전승인 + 호출 시점 탭 포커스 필요(둘 다 브라우저가 강제, 자동화 우회 불가).
+- **`fetch_image` 액션(실험적)**: 로그인 세션에 묶인 바이너리(이미지 한정 아님)를 로더가 쿠키
+  포함 fetch → `<img src>` GET 비콘으로 청크 분할 업로드(`GET /api/v1/blob-chunk.json`,
+  `BlobStore.add_chunk` 재조립) → 운영자가 `GET /agent/blob/{id}`(admin 인증)로 회수. `last: bool`
+  옵션으로 매칭 요소 중 마지막(문서 순서)을 대상 지정 가능.
+- **CSP 우회형 인라인 북마크릿(실험적, `D-csp-script-src`)**: 대상 사이트 `script-src`가 외부
+  `<script>` 로딩을 막을 때, 로더 전체(`loader.v2.iife.js`)를 북마크릿 본문에 직접 실행해 로더
+  기동만은 우회. 연결 실패 시 4초 뒤 `alert()` 워치독(로더 미기동) + 화면 배너
+  `#__arachne_connfail`(로더는 떴으나 폴링 채널까지 막힘, 재연결 시 자동 정리). `POST /agent/operators`
+  응답에 `bookmarklet_inline` 필드 추가.
+- **관리 WebUI**: 북마크릿 탭에 "활용 가이드" 카드(일반형/CSP 우회형 사용법) + CSP 우회형 북마크릿
+  버튼/컬럼. 교정 탭에 `fetch_image` 결과용 "바이너리 업로드 결과" 패널(blob_id·content-type·
+  크기·다운로드 링크·이미지면 인라인 미리보기).
+- `docs/specs/23_extension_bridge.md` — 브라우저 확장 기반 통신 채널 계획 문서(미구현, CSP 잔여
+  문제의 완전한 해법 설계).
+
+### Fixed
+- `BlobStore.add_chunk` — 같은 `upload_id`에 `total`이 요청마다 다르게 오면(오류/변조) 재조립 시
+  `KeyError`로 크래시하던 버그(`idx`를 최초 등록 `total` 기준으로 범위 검증하도록 수정).
+
+### Changed
+- `scripts/build_client.sh`/`scripts/verify.py` — `loader.v2.js`(ESM) 외에 `loader.v2.iife.js`
+  (IIFE, 인라인 북마크릿용)도 빌드·신선도 검증.
+- `/agent/loader.js`·`/agent/loader.v2.js` 응답에 `Cache-Control: no-store` 추가(재빌드 후 재클릭
+  해도 구버전이 캐시돼 계속 로드되던 문제 해소).
+- 교정 UI의 "이미지 업로드" 라벨을 "바이너리 업로드"로 정정(이미지 한정 아님 — `img` 요소의
+  `src`만 있으면 어떤 바이너리든 가능).
+
 ## [1.3.0] - 2026-07-14
 
 **교정 스텝 빌더 UX 표준화** — "클릭 이동 입력이 너무 불편함"이라는 UX 검토 피드백에서 도출한

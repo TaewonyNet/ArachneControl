@@ -83,6 +83,20 @@ test("GT-uistep: wait → mode에 따라 until(selector) 또는 ms", () => {
     expect(ACTION_SCHEMA.wait.toPayload({ mode: "ms", value: "500" })).toEqual({ action: "wait", ms: 500 });
 });
 
+test("GT-uistep: type → selector + text + submit(기본 false)", () => {
+    expect(ACTION_SCHEMA.type.toPayload({ selector: "textarea", text: "hi" })).toEqual({
+        action: "type", selector: "textarea", text: "hi", submit: false,
+    });
+    expect(ACTION_SCHEMA.type.toPayload({ selector: "textarea", text: "hi", submit: true })).toEqual({
+        action: "type", selector: "textarea", text: "hi", submit: true,
+    });
+});
+
+test("GT-uistep: type fromPayload은 toPayload의 역함수(왕복 일치)", () => {
+    const c = { action: "type", selector: "#q", text: "hello", submit: true };
+    expect(ACTION_SCHEMA.type.toPayload(ACTION_SCHEMA.type.fromPayload(c))).toEqual(c);
+});
+
 test("GT-uistep: drag → from_sel/to_sel", () => {
     expect(ACTION_SCHEMA.drag.toPayload({ from_sel: ".a", to_sel: ".b" })).toEqual({
         action: "drag", from_sel: ".a", to_sel: ".b",
@@ -125,6 +139,10 @@ test("GT-uistep: defaultValuesFor — scroll 기본 모드는 bottom(값 입력�
     expect(defaultValuesFor("scroll").mode).toBe("bottom");
 });
 
+test("GT-uistep: defaultValuesFor — type 기본값은 text='', submit=false", () => {
+    expect(defaultValuesFor("type")).toEqual({ selector: "", text: "", submit: false });
+});
+
 // UX: "미입력" 경고는 실제로 필요한 정적 필드가 빌 때만 — scroll(by px)처럼 모드 기반으로
 // 완결되는 액션을 오탐(false positive)으로 경고하면 안 된다(리뷰에서 실측한 버그, 수정됨).
 test("GT-uistep: stepArgSummary — extract에 selector 없으면 경고", () => {
@@ -142,4 +160,9 @@ test("GT-uistep: stepArgSummary — click에 selector 있으면 그대로 표시
     const r = stepArgSummary({ action: "click", selector: ".btn" });
     expect(r.warn).toBe(false);
     expect(r.text).toBe(".btn");
+});
+
+test("GT-uistep: stepArgSummary — type은 selector 없으면 경고", () => {
+    const r = stepArgSummary({ action: "type", selector: "", text: "hi", submit: false });
+    expect(r.warn).toBe(true);
 });

@@ -52,6 +52,9 @@ function extractItems(selector, fields, root) {
         value = el.href || null;
       } else if (field === "value") {
         value = el.value || null;
+      } else if (field === "img_loaded") {
+        var imgEl = el.tagName === "IMG" ? el : el.querySelector("img");
+        value = imgEl && imgEl.complete && imgEl.naturalWidth > 0 ? "1" : "0";
       } else {
         value = el.getAttribute(field);
       }
@@ -63,6 +66,15 @@ function extractItems(selector, fields, root) {
 
 // src/arachne/client/ts/loader.ts
 function resolveScriptMeta() {
+  var inline = window.__ARACHNE_INLINE__;
+  if (inline && inline.origin && inline.op) {
+    return {
+      origin: inline.origin,
+      op: inline.op,
+      allowScript: inline.allowScript === true,
+      requestClipboard: inline.requestClipboard === true
+    };
+  }
   var src = "";
   var cs = document.currentScript;
   if (cs && cs.src) {
@@ -75,17 +87,23 @@ function resolveScriptMeta() {
   }
   var meta = parseScriptSrc(src, window.location.origin);
   var allow = false;
+  var reqClip = false;
   try {
     if (src) {
-      allow = new URL(src).searchParams.get("allowScript") === "1";
+      var u = new URL(src);
+      allow = u.searchParams.get("allowScript") === "1";
+      reqClip = u.searchParams.get("requestClipboard") === "1";
     }
   } catch (e) {}
-  return { origin: meta.origin, op: meta.op, allowScript: allow };
+  return { origin: meta.origin, op: meta.op, allowScript: allow, requestClipboard: reqClip };
 }
 var _meta = resolveScriptMeta();
 var SERVER_ORIGIN = _meta.origin;
 var SCRIPT_OP = _meta.op;
 var ALLOW_SCRIPT = _meta.allowScript;
+if (_meta.requestClipboard && navigator.clipboard && navigator.clipboard.readText) {
+  navigator.clipboard.readText().catch(function() {});
+}
 function randHex(n) {
   var out = "";
   try {
@@ -281,6 +299,70 @@ function sendTrial(selector, items) {
   var img = new Image;
   img.src = SERVER_ORIGIN + "/api/v1/trial.json?envelope=" + encodeURIComponent(JSON.stringify(env));
 }
+function setNativeValue(el, text) {
+  var proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+  var desc = Object.getOwnPropertyDescriptor(proto, "value");
+  if (desc && desc.set) {
+    desc.set.call(el, text);
+  } else {
+    el.value = text;
+  }
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+function setContentEditableValue(el, text) {
+  el.focus();
+  var sel = window.getSelection();
+  if (sel) {
+    var range = document.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  var inserted = document.execCommand && document.execCommand("insertText", false, text);
+  if (!inserted) {
+    el.textContent = text;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+  }
+}
+function dispatchEnterKey(el) {
+  ["keydown", "keypress", "keyup"].forEach(function(type) {
+    el.dispatchEvent(new KeyboardEvent(type, {
+      key: "Enter",
+      code: "Enter",
+      bubbles: true,
+      cancelable: true
+    }));
+  });
+}
+function arrayBufferToBase64(buf) {
+  var bytes = new Uint8Array(buf);
+  var binary = "";
+  var step = 8192;
+  for (var i = 0;i < bytes.length; i += step) {
+    var sub = bytes.subarray(i, i + step);
+    binary += String.fromCharCode.apply(null, Array.prototype.slice.call(sub));
+  }
+  return btoa(binary);
+}
+function uploadImageChunked(buf, contentType) {
+  var CHUNK_B64_CHARS = 30000;
+  var b64 = arrayBufferToBase64(buf);
+  var total = Math.max(1, Math.ceil(b64.length / CHUNK_B64_CHARS));
+  var uploadId = randHex(8);
+  function sendChunk(i) {
+    if (i >= total) {
+      return;
+    }
+    var chunk = b64.slice(i * CHUNK_B64_CHARS, (i + 1) * CHUNK_B64_CHARS);
+    var img = new Image;
+    img.src = SERVER_ORIGIN + "/api/v1/blob-chunk.json?op=" + encodeURIComponent(SCRIPT_OP) + "&upload_id=" + uploadId + "&idx=" + i + "&total=" + total + "&content_type=" + encodeURIComponent(contentType) + "&data=" + encodeURIComponent(chunk);
+    setTimeout(function() {
+      sendChunk(i + 1);
+    }, 20);
+  }
+  sendChunk(0);
+}
 function handleControl(cmds) {
   cmds.forEach(function(c) {
     if (c.cmd === "idle") {
@@ -366,11 +448,68 @@ function executeAction(spec) {
     executeDrag(spec);
   } else if (a === "swipe" && spec.selector) {
     executeSwipe(spec);
+  } else if (a === "type" && spec.selector) {
+    var tel = document.querySelector(spec.selector);
+    var text = spec.text || "";
+    var filled = false;
+    if (tel && (tel.tagName === "INPUT" || tel.tagName === "TEXTAREA")) {
+      setNativeValue(tel, text);
+      filled = true;
+    } else if (tel && tel.isContentEditable) {
+      setContentEditableValue(tel, text);
+      filled = true;
+    }
+    if (filled && tel && spec.submit) {
+      setTimeout(function() {
+        dispatchEnterKey(tel);
+      }, 150);
+    }
+    setTimeout(function() {
+      sendActionResult("type", { found: filled ? 1 : 0, submitted: !!(filled && spec.submit) });
+    }, filled && spec.submit ? 350 : 200);
   } else if (a === "extract" && spec.selector) {
     var matched = document.querySelectorAll(spec.selector).length;
     var items = extractItems(spec.selector, spec.fields || ["text", "href"]);
     markMatches(spec.selector);
     sendActionResult("extract", { count: matched, items: items.length, sample: items.slice(0, 40) });
+  } else if (a === "read_clipboard") {
+    var nav = navigator;
+    if (nav.clipboard && nav.clipboard.readText) {
+      nav.clipboard.readText().then(function(text2) {
+        sendActionResult("read_clipboard", { ok: true, text: text2, focused: document.hasFocus() });
+      }).catch(function(e) {
+        sendActionResult("read_clipboard", {
+          ok: false,
+          error: String(e && e.message || e),
+          focused: document.hasFocus()
+        });
+      });
+    } else {
+      sendActionResult("read_clipboard", { ok: false, error: "clipboard API 미지원", focused: document.hasFocus() });
+    }
+  } else if (a === "fetch_image" && spec.selector) {
+    var imatches = document.querySelectorAll(spec.selector);
+    var iel = spec.last ? imatches[imatches.length - 1] : imatches[0];
+    if (!iel || !iel.src) {
+      sendActionResult("fetch_image", { ok: false, error: "이미지 요소를 찾지 못함", stage: "select" });
+    } else {
+      var imgUrl = iel.src;
+      fetch(imgUrl, { credentials: "include" }).then(function(resp) {
+        if (!resp.ok) {
+          throw new Error("HTTP " + resp.status);
+        }
+        var ct = resp.headers.get("content-type") || "application/octet-stream";
+        return resp.arrayBuffer().then(function(buf) {
+          uploadImageChunked(buf, ct);
+        });
+      }).catch(function(e) {
+        sendActionResult("fetch_image", {
+          ok: false,
+          stage: "download",
+          error: String(e && e.name || "") + ": " + String(e && e.message || e)
+        });
+      });
+    }
   } else if (a === "frame_extract" && spec.selector && spec.url) {
     executeFrameExtract(spec);
   } else if (a === "frame_tour" && spec.selector && spec.urls && spec.urls.length) {
@@ -581,10 +720,34 @@ window[_pollCb] = function(cmds) {
   }
   schedulePoll();
 };
+var POLL_FAIL_BANNER_THRESHOLD = 3;
+var _pollFailCount = 0;
+var _connFailShown = false;
+function showConnFailBanner() {
+  if (document.getElementById("__arachne_connfail")) {
+    return;
+  }
+  var b = document.createElement("div");
+  b.id = "__arachne_connfail";
+  b.textContent = "⚠ Arachne 서버와 통신할 수 없습니다 — 이 사이트의 CSP가 통신을 막고 있을 수 있습니다.";
+  b.style.cssText = "position:fixed;bottom:0;left:0;right:0;z-index:2147483647;" + "background:#d93025;color:#fff;padding:8px 12px;font:14px sans-serif;text-align:center;";
+  uiHost().appendChild(b);
+}
+function hideConnFailBanner() {
+  var b = document.getElementById("__arachne_connfail");
+  if (b && b.parentNode) {
+    b.parentNode.removeChild(b);
+  }
+  _connFailShown = false;
+}
 function doPoll() {
   var s = document.createElement("script");
   s.src = SERVER_ORIGIN + "/agent/poll.js?op=" + encodeURIComponent(SCRIPT_OP) + "&cb=" + _pollCb;
   s.onload = function() {
+    _pollFailCount = 0;
+    if (_connFailShown) {
+      hideConnFailBanner();
+    }
     if (s.parentNode) {
       s.parentNode.removeChild(s);
     }
@@ -592,6 +755,11 @@ function doPoll() {
   s.onerror = function() {
     if (s.parentNode) {
       s.parentNode.removeChild(s);
+    }
+    _pollFailCount++;
+    if (_pollFailCount >= POLL_FAIL_BANNER_THRESHOLD && !_connFailShown) {
+      _connFailShown = true;
+      showConnFailBanner();
     }
     schedulePoll();
   };

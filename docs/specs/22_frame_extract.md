@@ -72,6 +72,9 @@ ALLOWED_ACTIONS = frozenset({
     "frame_extract",               # 추가
 })
 ```
+> 위 스니펫은 `frame_extract` 도입 시점의 스냅샷(당시 목록)이다 — 이후 `frame_tour`·`type`·
+> `read_clipboard`·`fetch_image`가 추가돼 현재 `ALLOWED_ACTIONS`는 12종이다. 최신 전체 목록은
+> `specs/17` §2(액션 표) 또는 `domain/actions.py`를 참조.
 
 - `parse_action`은 변경 없음(discriminated union이 자동으로 새 분기를 검증).
 - `url`은 절대 URL 문자열만 허용(상대경로 금지 — 클라이언트가 `new URL(url, location.href)`로

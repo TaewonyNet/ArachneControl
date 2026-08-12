@@ -13,6 +13,8 @@
 | 페이로드 서명 `sig` | **제거**(死코드, §6 D-hmac-drop) — 선언만 있고 서명/검증 0 | 필요 시 *실구현*으로 재도입 |
 | 타겟 인가 | `TARGETS` 화이트리스트(미등록 404) | 도메인 정책 |
 | **클라 `script`(eval)** | **기본 차단**(D-script-optin). 로더 `src`에 `?allowScript=1` opt-in 시에만 실행 | 샌드박스·CSP nonce |
+| **`read_clipboard` 액션(실험적)** | 클립보드 읽기는 `?requestClipboard=1` opt-in 시에만 시작 시 권한 프롬프트 유도(D-read-clipboard) — 승인은 전적으로 사람의 클릭, 자동화 우회 불가 | 브라우저 clipboard-read 권한 |
+| **`fetch_image` 액션(실험적)** | 로더가 쿠키 포함 fetch(이미지 한정 아님) → `<img src>` GET 비콘 청크 업로드(`GET /api/v1/blob-chunk.json`, D-blob-chunk) → 회수는 `GET /agent/blob/{id}`(admin 인증) 전용(D-fetch-image) | op-스코프 + TTL 10분 휘발성 저장 |
 | **클라 `beacon` 대상** | 송출 `to`를 **서버 오리진으로 제한**(D-beacon-origin) — 임의 외부 exfil 차단 | op-바운드 대상 |
 | **`loader.js?op=` 보간** | `op` 화이트리스트 정규화(`^op_[a-f0-9]+$`, D-op-sanitize) — 반사형 JS 인젝션 차단 | — |
 | `new Function` 실행 | 서버 화이트리스트 타겟 스크립트만(v1) / v2는 opt-in `script`만 | 샌드박스·CSP nonce |

@@ -182,6 +182,8 @@ _UI_HTML = """<!DOCTYPE html>
   .chip { display:inline-flex; align-items:center; gap:5px; background:#1f2937; color:#cfe0ff; border:1px solid #2f3d52; border-radius:999px; padding:3px 6px 3px 10px; font-size:12px; white-space:nowrap; }
   .chip .x { cursor:pointer; opacity:.65; padding:0 3px; } .chip .x:hover { opacity:1; }
   .field-hint { color:var(--mut); font-size:11px; margin-top:3px; }
+  .checkbox-row { display:flex; align-items:center; gap:6px; padding:8px 0 0; font-size:12.5px; color:var(--mut); cursor:pointer; }
+  .checkbox-row input { width:auto; }
 
   .presets-row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 4px; }
   .preset-btn { background:#12161d; border:1px dashed var(--line); color:var(--mut); border-radius:6px; padding:6px 11px; font-size:12px; cursor:pointer; }
@@ -249,6 +251,23 @@ _UI_HTML = """<!DOCTYPE html>
   <!-- 북마크릿 -->
   <section id="tab-bm" class="tab">
     <div class="card">
+      <h2>활용 가이드 — 일반형 vs CSP 우회형</h2>
+      <div class="steps">
+        <div class="step"><b>🕷 일반형(기본)</b><br>대부분 사이트에서 이걸로 충분합니다. 가볍고, 로더
+          로직이 바뀌어도 서버만 갱신하면 재등록 없이 그대로 씀.</div>
+        <div class="step"><b>🕷 CSP 우회형</b><br>일반형 클릭 후 <b>4초 안에 "로더 연결 실패" 알림창</b>이
+          뜨면 이 사이트가 외부 스크립트를 막고 있는 겁니다(CSP script-src). CSP 우회형을 대신 눌러보세요
+          — 로더 전체를 북마크릿에 통째로 담아 실행해 그 제한을 피해갑니다. 무거운 대신 더 많은
+          사이트에서 뜸.</div>
+        <div class="step"><b>⚠ 그래도 안 될 때</b><br>CSP 우회형을 눌렀는데 화면 <b>하단에 빨간
+          배너</b>가 뜨면, 로더는 떴지만 서버와 계속 통신은 안 되는 겁니다 — 이 사이트는 통신 채널까지
+          막혀 있어(github·트위터급) 북마크릿만으로는 완전히는 못 뚫습니다. 재연결되면 배너는 자동으로
+          사라집니다.</div>
+        <div class="step"><b>연결 확인</b><br>교정 탭에서 🟢 연결 표시로 실제 통신 여부를 최종
+          확인하세요 — 알림창·배너가 안 떴어도 🟢가 없으면 아직 연결 안 된 상태입니다.</div>
+      </div>
+    </div>
+    <div class="card">
       <h2>새 북마크릿 생성</h2>
       <p class="d">생성 후 나오는 초록 버튼을 브라우저 <b>북마크 바로 드래그</b>하세요. 한 번 등록하면 영구 사용.</p>
       <div class="row">
@@ -302,9 +321,12 @@ _UI_HTML = """<!DOCTYPE html>
         <div style="flex:0 0 220px"><label>동작</label>
           <select id="stAction" onchange="renderAddFields()">
             <option value="extract">📋 목록 가져오기 (추출)</option>
+            <option value="read_clipboard">📎 클립보드 읽기 (실험적)</option>
+            <option value="fetch_image">🖼 바이너리 업로드 (img src 경유, 실험적)</option>
             <option value="frame_extract">🪟 iframe 추출 (같은 출처 상세)</option>
             <option value="frame_tour">🪟 iframe 전면 순회 (다중 상세)</option>
             <option value="click">👆 클릭 (변형)</option>
+            <option value="type">✍ 텍스트 입력 (변형)</option>
             <option value="scroll">↕ 스크롤 (변형)</option>
             <option value="swipe">↔ 밀기/슬라이드 (변형)</option>
             <option value="hover">🖱 호버 (변형)</option>
@@ -326,6 +348,11 @@ _UI_HTML = """<!DOCTYPE html>
     <div class="card">
       <h2>최신 검증/추출 <span class="mut" id="calibResMeta"></span></h2>
       <table id="calibResTable"></table>
+    </div>
+
+    <div class="card" id="blobResultCard" style="display:none">
+      <h2>바이너리 업로드 결과 <span class="mut">(fetch_image — 이미지 한정 아님, img src만 있으면 어떤 바이너리든)</span></h2>
+      <div id="blobResultBody"></div>
     </div>
 
     <div class="card">
@@ -516,23 +543,32 @@ async function makeOp(){
   const res = await jpost('/agent/operators', {label: label || null});
   const a = document.createElement('a');
   a.className = 'bm'; a.textContent = '🕷 Arachne 수집'; a.setAttribute('href', res.bookmarklet); a.onclick = (e)=>e.preventDefault();
-  const box = $('opResult'); box.innerHTML = '<p>op_id: <code>'+esc(res.op_id)+'</code> <span class="mut">— 아래 버튼을 북마크 바로 드래그</span></p>';
+  const ai = document.createElement('a');
+  ai.className = 'bm'; ai.textContent = '🕷 Arachne 수집(CSP 우회형)'; ai.setAttribute('href', res.bookmarklet_inline); ai.onclick = (e)=>e.preventDefault();
+  const box = $('opResult');
+  box.innerHTML = '<p>op_id: <code>'+esc(res.op_id)+'</code> <span class="mut">— 아래 버튼을 북마크 바로 드래그</span></p>'
+    + '<p class="mut" style="font-size:12px">일반형이 안 뜨는 사이트(script-src가 외부 스크립트를 막는 곳)는 CSP 우회형을 대신 씁니다 — 로더가 통째로 박혀 무거운 대신 어디서든 뜸. D-csp-script-src 참고.</p>';
   box.appendChild(a);
+  box.appendChild(ai);
   loadOps();
 }
 async function loadOps(){
   const res = await jget('/agent/operators'); _ops = res.operators;
-  let h = '<tr><th>라벨</th><th>수집</th><th>마지막 활동</th><th>북마크릿</th><th>관리</th></tr>';
+  let h = '<tr><th>라벨</th><th>수집</th><th>마지막 활동</th><th>북마크릿</th><th>CSP우회형</th><th>관리</th></tr>';
   _ops.forEach((o,i) => {
     h += '<tr><td>'+esc(o.label||'(이름없음)')+'<div class="mut" style="font-size:11px"><code title="'+esc(o.op_id)+'">'+esc(o.op_id.slice(0,14))+'…</code></div></td>'
       + '<td>'+o.collection_count+'</td><td class="mut">'+esc((o.last_seen||'').slice(0,19))+'</td>'
       + '<td><a class="bm" id="bm'+i+'" href="#" onclick="return false">🕷 드래그</a></td>'
+      + '<td><a class="bm" id="bmi'+i+'" href="#" onclick="return false">🕷 드래그</a></td>'
       + '<td><button class="btn" onclick="openCalib(\\''+esc(o.op_id)+'\\')">교정</button> '
       + '<button class="sec" onclick="renameOp(\\''+esc(o.op_id)+'\\')">수정</button> '
       + '<button class="danger" onclick="delOp(\\''+esc(o.op_id)+'\\')">삭제</button></td></tr>';
   });
   $('opTable').innerHTML = _ops.length ? h : '<tr><td class="mut">운영중 북마크릿 없음 — 위에서 생성하세요.</td></tr>';
-  _ops.forEach((o,i) => { const a = $('bm'+i); if(a) a.setAttribute('href', o.bookmarklet); });
+  _ops.forEach((o,i) => {
+    const a = $('bm'+i); if(a) a.setAttribute('href', o.bookmarklet);
+    const ai = $('bmi'+i); if(ai) ai.setAttribute('href', o.bookmarklet_inline);
+  });
 }
 async function renameOp(op){
   const cur = (_ops.find(x=>x.op_id===op)||{}).label || '';
@@ -624,6 +660,20 @@ const ACTION_SCHEMA = {
     toPayload:function(v){ return {action:'extract', selector:v.selector||'', fields:(v.fields&&v.fields.length)?v.fields:['text','href']}; },
     fromPayload:function(s){ return {selector:s.selector||'', fields:s.fields||['text','href']}; },
     summary:function(s){ return (s.fields||[]).join(', '); },
+  },
+  read_clipboard: { label:'📎 클립보드 읽기 (실험적)', category:'extract',
+    fields:[],
+    toPayload:function(){ return {action:'read_clipboard'}; },
+    fromPayload:function(){ return {}; },
+    summary:function(){ return 'clipboard-read 권한·탭 포커스 필요'; },
+  },
+  fetch_image: { label:'🖼 바이너리 업로드 (img src 경유, 실험적)', category:'extract',
+    fields:[
+      {key:'selector', type:'selector', label:'img 요소 셀렉터(src만 있으면 이미지가 아니어도 됨)', placeholder:'img.result', required:true},
+    ],
+    toPayload:function(v){ return {action:'fetch_image', selector:v.selector||''}; },
+    fromPayload:function(s){ return {selector:s.selector||''}; },
+    summary:function(){ return '세션 쿠키 포함 fetch → 서버 업로드(이미지 한정 아님)'; },
   },
   frame_extract: { label:'🪟 iframe 추출 (같은 출처 상세)', category:'extract',
     fields:[
@@ -723,6 +773,16 @@ const ACTION_SCHEMA = {
     fromPayload:function(s){ return {from_sel:s.from_sel||'', to_sel:s.to_sel||''}; },
     summary:function(s){ return '→ '+(s.to_sel||''); },
   },
+  type: { label:'✍ 텍스트 입력 (변형)', category:'transform',
+    fields:[
+      {key:'selector', type:'selector', label:'입력 대상 셀렉터', placeholder:'textarea, [contenteditable]', required:true},
+      {key:'text', type:'textarea', label:'입력할 텍스트', placeholder:'여기에 채울 텍스트…'},
+      {key:'submit', type:'checkbox', label:'전송', hint:'입력 후 Enter 전송', default:false},
+    ],
+    toPayload:function(v){ return {action:'type', selector:v.selector||'', text:v.text||'', submit:!!v.submit}; },
+    fromPayload:function(s){ return {selector:s.selector||'', text:s.text||'', submit:!!s.submit}; },
+    summary:function(s){ const t=(s.text||'').slice(0,24); return t+(s.text&&s.text.length>24?'…':'')+(s.submit?' ⏎':''); },
+  },
 };
 
 // 스키마의 default 값들을 모아 액션별 초기 폼 값을 만든다.
@@ -780,6 +840,17 @@ function renderOneField(container, field, value, onChange){
       onChange(ta.value.split('\\n').map(function(s){return s.trim();}).filter(Boolean));
     });
     wrap.appendChild(ta); wrap._input = ta;
+  } else if(field.type==='textarea'){
+    const ta = document.createElement('textarea');
+    ta.placeholder = field.placeholder||''; ta.value = value||'';
+    ta.addEventListener('input', function(){ onChange(ta.value); });
+    wrap.appendChild(ta); wrap._input = ta;
+  } else if(field.type==='checkbox'){
+    const row = document.createElement('label'); row.className = 'checkbox-row';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!value;
+    cb.addEventListener('change', function(){ onChange(cb.checked); });
+    row.appendChild(cb); row.appendChild(document.createTextNode(field.hint||''));
+    wrap.appendChild(row); wrap._input = cb;
   } else if(field.type==='tags'){
     const box = document.createElement('div'); box.className='tags-input';
     let tags = Array.isArray(value) ? value.slice() : [];
@@ -1076,6 +1147,25 @@ async function refreshCalib(){
   let h = '<tr><th>field</th><th>value</th></tr>';
   for(const it of (items||[]).slice(0,40)) h += '<tr><td class="mut">'+esc(it.field)+'</td><td>'+esc(it.value)+'</td></tr>';
   $('calibResTable').innerHTML = (items&&items.length) ? h : '<tr><td class="mut">검증: '+esc(JSON.stringify(lv))+'</td></tr>';
+  renderBlobResult(res);
+}
+
+// fetch_image 결과(바이너리 업로드 — img src를 통해 받은 것이면 이미지가 아니어도 됨) 렌더.
+// 청크 경로(blob-chunk.json)는 verify.size가 없을 수 있어 있을 때만 표시.
+function renderBlobResult(res){
+  const card = $('blobResultCard'), body = $('blobResultBody');
+  const v = res && res.action === 'fetch_image' ? (res.verify || {}) : null;
+  if (!v || !v.ok || !v.blob_id) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  const url = withTok('/agent/blob/' + encodeURIComponent(v.blob_id) + '?op=' + encodeURIComponent(_calibOp));
+  const ct = v.content_type || 'application/octet-stream';
+  const sizeText = typeof v.size === 'number' ? (Math.round(v.size / 1024) + ' KB') : '(크기 미상 — 청크 업로드 경로)';
+  let h = '<p class="mut">blob_id: <code>' + esc(v.blob_id) + '</code> · content-type: <code>' + esc(ct) + '</code> · ' + sizeText + '</p>'
+    + '<p><a class="btn" href="' + esc(url) + '" target="_blank" rel="noopener">⬇ 다운로드</a></p>';
+  if (ct.indexOf('image/') === 0) {
+    h += '<img src="' + esc(url) + '" style="max-width:100%;max-height:360px;border:1px solid var(--line);border-radius:6px" alt="fetch_image 결과 미리보기">';
+  }
+  body.innerHTML = h;
 }
 
 function openTargetWindow(){

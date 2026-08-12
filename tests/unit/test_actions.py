@@ -15,15 +15,18 @@ from arachne.domain.actions import (  # noqa: E402
     ClickAction,
     DragAction,
     ExtractAction,
+    FetchImageAction,
     HoverAction,
+    ReadClipboardAction,
     ScrollAction,
     SwipeAction,
+    TypeAction,
     parse_action,
 )
 
 
 def test_parse_each_action_type_GT_action():
-    """GT-action: 7개 액션 어휘가 각각 정확한 타입으로 검증된다."""
+    """GT-action: 10개 액션 어휘가 각각 정확한 타입으로 검증된다."""
     assert isinstance(parse_action({"action": "click", "selector": ".x"}), ClickAction)
     assert isinstance(parse_action({"action": "scroll", "to": "bottom"}), ScrollAction)
     assert isinstance(parse_action({"action": "hover", "selector": "#m"}), HoverAction)
@@ -32,6 +35,12 @@ def test_parse_each_action_type_GT_action():
     assert isinstance(sw, SwipeAction) and sw.direction == "left" and sw.times == 3
     ex = parse_action({"action": "extract", "selector": "li a", "fields": ["text", "href"]})
     assert isinstance(ex, ExtractAction) and ex.fields == ["text", "href"]
+    ty = parse_action({"action": "type", "selector": "textarea", "text": "hi"})
+    assert isinstance(ty, TypeAction) and ty.text == "hi" and ty.submit is False
+    rc = parse_action({"action": "read_clipboard"})
+    assert isinstance(rc, ReadClipboardAction) and rc.action == "read_clipboard"
+    fi = parse_action({"action": "fetch_image", "selector": "img.result"})
+    assert isinstance(fi, FetchImageAction) and fi.selector == "img.result"
 
 
 def test_drag_accepts_selectors_or_coords_GT_action():
@@ -56,9 +65,23 @@ def test_reject_script_and_unknown_GT_action():
         parse_action({"action": "navigate", "url": "http://x"})
     assert "script" not in ALLOWED_ACTIONS
     assert ALLOWED_ACTIONS == {
-        "click", "drag", "scroll", "hover", "wait", "swipe", "extract",
-        "frame_extract", "frame_tour",
+        "click", "drag", "scroll", "hover", "wait", "swipe", "type", "extract",
+        "read_clipboard", "fetch_image", "frame_extract", "frame_tour",
     }
+
+
+def test_type_action_submit_flag_GT_action():
+    """GT-action: type은 selector·text 필수, submit 기본 False."""
+    ty = parse_action({"action": "type", "selector": "#q", "text": "hello", "submit": True})
+    assert isinstance(ty, TypeAction) and ty.submit is True
+    with pytest.raises(ValidationError):
+        parse_action({"action": "type", "selector": "#q"})  # text 누락
+
+
+def test_fetch_image_requires_selector_GT_action():
+    """GT-action: fetch_image는 selector 필수."""
+    with pytest.raises(ValidationError):
+        parse_action({"action": "fetch_image"})  # selector 누락
 
 
 def test_extract_requires_fields_GT_action():

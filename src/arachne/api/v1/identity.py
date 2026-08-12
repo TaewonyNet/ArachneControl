@@ -21,6 +21,8 @@ router = APIRouter()
 
 # 빌드된 v2 인터프리터 산출물 경로(dev/CI 빌드 → 체크인, 서버 정적 서빙)
 _LOADER_V2_PATH = Path(__file__).resolve().parents[2] / "client" / "loader.v2.js"
+# IIFE 산출물 — 인라인 북마크릿에 통째로 임베딩(D-csp-script-src, <script src> 없이 실행).
+_LOADER_V2_IIFE_PATH = Path(__file__).resolve().parents[2] / "client" / "loader.v2.iife.js"
 
 # op 토큰 허용 형식(서버 발급 `op_<hex>` 또는 폴백 'unknown'). loader.js 본문에
 # 보간되므로 화이트리스트 미일치 시 'unknown'으로 강제 — 반사형 JS 인젝션 차단.
@@ -41,6 +43,7 @@ class OperatorCreateRequest(BaseModel):
 class OperatorCreateResponse(BaseModel):
     op_id: str
     bookmarklet: str
+    bookmarklet_inline: str
 
 
 class RegisterRequest(BaseModel):
@@ -59,15 +62,44 @@ def _build_bookmarklet(op_id: str, server_origin: str) -> str:
     북마크릿은 영구 불변 — `loader.v2.js`만 로드하고, 이후 수집 로직은 전부
     서버 커맨드가 제어한다(북마크릿 업데이트 불필요).
     """
-    # 단일행 javascript: URL
+    # 단일행 javascript: URL. 로더 코드 자체가 script-src에 막혀 한 줄도 못 실행되는
+    # 경우(D-csp-script-src)는 로더 스스로 알릴 수 없으므로, 북마크릿 바깥(CSP 무관하게
+    # 실행되는 특권 컨텍스트)에서 워치독으로 감시 — window.__arachneV2Loaded가 일정 시간
+    # 안에 안 서면 alert로 사용자에게 알리고 인라인형을 안내한다.
     code = (
         f"javascript:(function(){{"
         f"var s=document.createElement('script');"
         f"s.src='{server_origin}/agent/loader.v2.js?op={op_id}';"
         f"document.body.appendChild(s);"
+        f"setTimeout(function(){{"
+        f"if(window.__arachneV2Loaded!==true){{"
+        f"alert('Arachne 로더 연결 실패 — 이 사이트가 외부 스크립트를 막고 있을 수 있습니다"
+        f"(CSP script-src). \"CSP 우회형\" 북마크릿을 대신 시도해보세요.');"
+        f"}}"
+        f"}},4000);"
         f"}})();"
     )
     return code
+
+
+def _build_bookmarklet_inline(op_id: str, server_origin: str) -> str:
+    """op_id·서버오리진이 박힌 '인라인' 북마크릿 — 로더 전체(IIFE)를 본문에 직접 실행.
+
+    D-csp-script-src 대응: 대상 사이트 `script-src`가 외부 `<script src>` 자체를 막을 때
+    (도메인 화이트리스트·nonce/hash 기반 CSP) 쓴다. 북마크릿(`javascript:` 실행) 자체는
+    CSP 검사 대상이 아니므로, loader.v2.js를 `<script src>`로 "불러오는" 대신 본문에
+    통째로 심어 실행하면 script-src를 그냥 우회한다(실측: github.com CSP로 확인, D-csp-script-src).
+    트레이드오프: 로더 로직이 바뀌면 이 북마크릿은 재발급·재등록 필요(단문형처럼 서버만
+    갱신해선 안 됨 — `resolveScriptMeta()`가 `<script src>`를 아예 안 거치기 때문).
+    """
+    if not _LOADER_V2_IIFE_PATH.exists():
+        raise HTTPException(
+            status_code=503,
+            detail="loader.v2.iife.js 미빌드 — scripts/build_client.sh 실행 필요",
+        )
+    iife = _LOADER_V2_IIFE_PATH.read_text(encoding="utf-8")
+    meta = json.dumps({"origin": server_origin, "op": op_id})
+    return f"javascript:window.__ARACHNE_INLINE__={meta};{iife}void 0;"
 
 
 def _build_loader_js(op_id: str, server_origin: str) -> str:
@@ -197,8 +229,10 @@ async def create_operator(
 ) -> OperatorCreateResponse:
     """POST /agent/operators — op_id 발급 및 북마크릿 반환."""
     op_id = await repo.issue_operator(label=body.label)
-    bookmarklet = _build_bookmarklet(op_id, _server_origin(request))
-    return OperatorCreateResponse(op_id=op_id, bookmarklet=bookmarklet)
+    origin = _server_origin(request)
+    bookmarklet = _build_bookmarklet(op_id, origin)
+    bookmarklet_inline = _build_bookmarklet_inline(op_id, origin)
+    return OperatorCreateResponse(op_id=op_id, bookmarklet=bookmarklet, bookmarklet_inline=bookmarklet_inline)
 
 
 @router.get("/agent/operators", dependencies=[Depends(require_admin)])
@@ -211,6 +245,7 @@ async def list_operators(
     ops = await repo.list_operators()
     for o in ops:
         o["bookmarklet"] = _build_bookmarklet(o["op_id"], origin)
+        o["bookmarklet_inline"] = _build_bookmarklet_inline(o["op_id"], origin)
     return {"operators": ops}
 
 
@@ -224,7 +259,10 @@ async def get_loader_js(
     # 미등록 op도 거부하지 않음(register 시 lazy 생성). 폴백 op는 loader에서 생성.
     # op는 JS 본문에 보간되므로 화이트리스트 정규화(인젝션 차단).
     js = _build_loader_js(op_id=_safe_op(op), server_origin=_server_origin(request))
-    return Response(content=js, media_type="application/javascript")
+    return Response(
+        content=js, media_type="application/javascript",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
 
 @router.get("/agent/loader.v2.js")
@@ -244,6 +282,9 @@ async def get_loader_v2_js(
     return Response(
         content=_LOADER_V2_PATH.read_text(encoding="utf-8"),
         media_type="application/javascript",
+        # 캐시 금지 — 북마크릿의 <script src>는 op가 같으면 URL이 재빌드 후에도 동일해,
+        # 캐싱되면 재클릭해도 구 버전이 계속 로드되는 문제(실측: fetch_image 개발 중 재현).
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
 
 

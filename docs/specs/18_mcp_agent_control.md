@@ -53,7 +53,7 @@
 | `arachne.plan(op, steps)` | S2 | 시퀀스 시험 실행 + 단계별 결과 | 저장 아님 |
 | `arachne.save_recipe(op, name, steps)` | S2 | `POST /agent/recipes?op=` | **사람 승인 필요** |
 
-- **`script`/`eval` 액션은 MCP 표면에 노출하지 않는다**(`ALLOWED_ACTIONS` ∩ MCP = 6종, extract 포함; script 제외).
+- **`script`/`eval` 액션은 MCP 표면에 노출하지 않는다**(`ALLOWED_ACTIONS` ∩ MCP = 12종 전체 — MCP 전용 필터 없이 그대로 통과; `script`는 애초에 `ALLOWED_ACTIONS`에 없어 제외됨).
 - MCP 서버는 별 프로세스가 아니라 **컨트롤 서버 내 어댑터**(`adapters/mcp/`)로, 동일 registry·repo를 공유한다.
 
 ### 2.1 트랜스포트 구현 (✅ v1.2.0, `adapters/mcp/server.py` + `main.py`)
@@ -118,6 +118,11 @@ MCP_MAX_SEQUENCE_LEN: int = 20     # plan/save 시퀀스 길이 상한
 | 감사 | MCP 호출 INFO 로깅(op·tool·host) | 감사 로그 영속 |
 
 - ADMIN_TOKEN·op 베어러 모델 **그대로 유지**(`require_admin` opt-in). MCP 도구도 토큰 게이트 하에.
+- **MCP 액션 표면에 별도 필터가 없다** — `arachne.action`은 `ALLOWED_ACTIONS`를 그대로 통과시키므로,
+  화이트리스트가 자라면(현재 12종) MCP로 도달 가능한 액션도 같이 자란다. `read_clipboard`(실험적)·
+  `fetch_image`(실험적) 둘 다 이 경로로 MCP 에이전트가 트리거 가능 — 둘 다 브라우저가 강제하는
+  조건(clipboard 권한 사전승인+탭 포커스 / 대상 페이지에 실제 `<img>` 존재)이 있어 임의 오남용
+  범위는 제한적이지만, 각 액션 자체의 보안 경계는 `specs/08` §1에 이미 기술된 것과 동일하게 적용됨.
 
 ## 6. Golden Test
 

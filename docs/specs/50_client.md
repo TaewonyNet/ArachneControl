@@ -3,7 +3,9 @@
 **책임:** 타겟 페이지에 주입되어 서버 명령을 받아 실행하고 결과를 무손실 전송한다.
 **모듈:** `src/arachne/client/{bookmarklet.js, executor.js, install.html}` + 타겟 등록(`settings.TARGETS`)
 
-> ⚠️ **v1(현 구현, 아래) = `payload.script` eval.** **v2 목표 = 커맨드 인터프리터(`specs/16`)** — 클라는 TS 인터프리터(ES2017), 서버가 타입 커맨드로 통일 제어. 북마크릿은 v1·v2 동일(순수 로더).
+> ⚠️ **v1(현 구현, 아래) = `payload.script` eval.** **v2 목표 = 커맨드 인터프리터(`specs/16`)** — 클라는 TS 인터프리터(ES2017), 서버가 타입 커맨드로 통일 제어. 북마크릿은 기본적으로 v1·v2 동일(순수 로더, `<script src>`만) — 단 v2엔 `D-csp-script-src`
+대응용 두 번째 형태(인라인, 로더 전체를 본문에 직접 임베딩 — 더 이상 "순수"가 아님)가
+추가됐다(`docs/00_ARCHITECTURE.md` `D-csp-script-src`, `specs/15` §4).
 
 ---
 

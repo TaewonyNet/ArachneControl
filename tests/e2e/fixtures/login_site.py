@@ -11,6 +11,7 @@
   - drag(#drag→#drop)  → 요소 위치 이동(moved>0)
   - swipe(.carousel)   → 가로 스크롤(scroll_delta>0)
   - wait               → satisfied
+  - type(#q, submit)   → 텍스트 입력 + Enter 전송 → 가짜 "챗봇" 응답 렌더(.reply)
   - extract(.item)     → 세션 게이트된 목록 N건(count)
 """
 from __future__ import annotations
@@ -66,8 +67,39 @@ def _app_html() -> str:
 <div id="carousel">{slides}</div>
 <div id="draggable">drag</div>
 <div id="dropzone">drop</div>
+<textarea id="q" placeholder="메시지를 입력하세요"></textarea>
+<div id="out"></div>
 <div id="spacer"></div>
 <script>
+  // type: 챗봇 UI 흉내 — textarea에서 Enter(Shift 없이) → 값을 #out에 응답으로 렌더 + 비움.
+  // React의 controlled input과 동일하게 'input' 이벤트가 실제로 와야 값이 반영되도록
+  // 매 input 이벤트마다 내부 상태(_qVal)를 갱신한다(네이티브 value setter 우회 여부 검증).
+  // 'ready' 디바운스: 실제 Grok 웹(Tiptap/ProseMirror)에서 텍스트 삽입 직후 지연 없이 Enter를
+  // 보내면 앱이 "전송 가능" 상태로 아직 갱신되지 않아 무시되는 것을 실측 — 그 회귀를 로컬에서도
+  // 잡도록, input 후 일정 시간(READY_DELAY_MS) 지나야만 Enter를 받아들이게 흉내낸다.
+  (function() {{
+    var READY_DELAY_MS = 80;
+    var q = document.getElementById('q');
+    var qVal = '';
+    var ready = false;
+    var readyTimer = null;
+    q.addEventListener('input', function() {{
+      qVal = q.value;
+      ready = false;
+      clearTimeout(readyTimer);
+      readyTimer = setTimeout(function() {{ ready = true; }}, READY_DELAY_MS);
+    }});
+    q.addEventListener('keydown', function(e) {{
+      if (e.key === 'Enter' && !e.shiftKey) {{
+        if (!ready) return;  // 앱이 아직 "전송 가능" 상태로 갱신 전 — 무시(실제 버그 재현)
+        var reply = document.createElement('div');
+        reply.className = 'reply';
+        reply.textContent = qVal;
+        document.getElementById('out').appendChild(reply);
+        q.value = ''; qVal = ''; ready = false;
+      }}
+    }});
+  }})();
   // click: 노드 추가 → dom_delta>0
   document.getElementById('load-more').addEventListener('click', function() {{
     var d = document.createElement('li');

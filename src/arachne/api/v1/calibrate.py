@@ -14,10 +14,11 @@ import secrets
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ValidationError
 
+from arachne.adapters.blob_store import BLOBS, MAX_BLOB_BYTES
 from arachne.adapters.session_registry import SESSIONS
 from arachne.api.deps import CollectionRepo, get_repo, require_admin
 from arachne.domain.actions import FrameExtractAction, FrameTourAction, parse_action
@@ -181,6 +182,68 @@ async def action_result(
         "payload": data.get("payload"),
     })
     return {"status": "ok"}
+
+
+@router.get("/api/v1/blob-chunk.json", status_code=202)
+async def upload_blob_chunk(
+    op: str = Query(...),
+    upload_id: str = Query(...),
+    idx: int = Query(...),
+    total: int = Query(...),
+    content_type: str = Query(default="application/octet-stream"),
+    data: str = Query(...),
+) -> dict[str, Any]:
+    """GET /api/v1/blob-chunk.json — fetch_image 청크 업로드(`<img src>` GET 비콘 경유).
+
+    실측(grok.com): 대상 사이트 CSP `connect-src`가 임의 외부 도메인 fetch()를 차단해도
+    `img-src`는 `https:` 와일드카드를 두는 경우가 흔하다 — action-result.json과 동일한
+    "GET 비콘으로 CSP 우회" 패턴을 재사용. HTTP/2 헤더 크기 실측 상한(~65KB) 안에 들도록
+    클라이언트가 base64를 여러 조각으로 나눠 순차 전송하고, 서버는 `idx`/`total`로
+    재조립한다(`adapters/blob_store.py`). 조각이 다 모이면 last_result에 성공 기록.
+    """
+    if total < 1 or not (0 <= idx < total):
+        raise HTTPException(status_code=422, detail="잘못된 청크 인덱스")
+    blob_id = BLOBS.add_chunk(op, upload_id, idx, total, content_type, data)
+    if blob_id is not None:
+        SESSIONS.set_result(op, {
+            "action": "fetch_image",
+            "verify": {"ok": True, "blob_id": blob_id, "content_type": content_type},
+            "payload": None,
+        })
+        logger.info("[pipe] blob 청크 조립 완료 op=%s blob_id=%s", op, blob_id)
+    return {"status": "ok"}
+
+
+@router.post("/agent/blob")
+async def upload_blob(request: Request, op: str = Query(...)) -> dict[str, Any]:
+    """POST /agent/blob?op= — 로더가 fetch_image로 받은 바이너리 업로드(specs/17 §2).
+
+    client-facing 공개 엔드포인트(무인증) — action-result.json과 동일한 신뢰 경계다.
+    op 토큰이 사실상의 캡(capability)이고, 로더는 admin 토큰을 임베드하지 않는다
+    (D-token-priority 유지 — 클라 비유출).
+    """
+    body = await request.body()
+    if len(body) > MAX_BLOB_BYTES:
+        raise HTTPException(status_code=413, detail="블롭 용량 초과")
+    content_type = request.headers.get("content-type", "application/octet-stream")
+    blob_id = BLOBS.put(op, body, content_type)
+    SESSIONS.set_result(op, {
+        "action": "fetch_image",
+        "verify": {"ok": True, "blob_id": blob_id, "content_type": content_type, "size": len(body)},
+        "payload": None,
+    })
+    logger.info("[pipe] blob 업로드 op=%s blob_id=%s size=%d", op, blob_id, len(body))
+    return {"ok": True, "blob_id": blob_id}
+
+
+@router.get("/agent/blob/{blob_id}", dependencies=[Depends(require_admin)])
+async def download_blob(blob_id: str, op: str = Query(...)) -> Response:
+    """GET /agent/blob/{id}?op= — 운영자/브리지가 업로드된 블롭을 내려받음(admin 인증)."""
+    got = BLOBS.get(blob_id, op)
+    if got is None:
+        raise HTTPException(status_code=404, detail="블롭을 찾을 수 없거나 만료됨")
+    data, content_type = got
+    return Response(content=data, media_type=content_type)
 
 
 class RecipeRequest(BaseModel):
