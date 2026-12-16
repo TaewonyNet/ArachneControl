@@ -111,7 +111,22 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+_WINDOWS = os.name == "nt"
+
+
+def _utf8_stdio() -> None:
+    """Windows 에서 콘솔·파이프 인코딩이 cp1252 등이면 한글 출력(info·기동 배너)이 UnicodeEncodeError 로
+    죽는다(설치 스모크 실측). 설치기(install/arachne_setup.py)와 같은 방식으로 UTF-8 로 바꾼다."""
+    if not _WINDOWS:
+        return
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     args = build_parser().parse_args(argv)
     return int(args.func(args))
 

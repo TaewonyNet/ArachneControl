@@ -17,7 +17,8 @@ concurrency:
 jobs:
   gate:
     name: gate (py${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # ubuntu-latest 가 26.04 로 바뀌었는데 Playwright(1.59)가 그 OS 의 chromium 을 지원하지 않는다 — 고정.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:

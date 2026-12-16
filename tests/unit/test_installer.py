@@ -103,3 +103,22 @@ def test_cli_serve_no_ui_sets_headless_GT_ui_toggle(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda *a, **k: ran.update(k)))
     assert cli.main(["serve", "--no-ui", "--port", "8765"]) == 0
     assert os.environ["ENABLE_UI"] == "0" and ran["port"] == 8765
+
+
+def test_cli_utf8_stdio_on_windows_GT_install(tmp_path, monkeypatch) -> None:
+    """GT-install: Windows 에서 출력이 cp1252 여도 `arachne info` 가 한글 때문에 죽지 않는다(CI 실측 회귀)."""
+    import io
+    import sys
+
+    from arachne import cli
+
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    monkeypatch.setattr(cli, "_WINDOWS", True)
+    monkeypatch.setenv("ARACHNE_HOME", str(tmp_path / "ah"))
+    for k in ("DB_URL", "ARACHNE_PORT", "ENABLE_UI", "ENABLE_MCP", "ADMIN_TOKEN", "MCP_HOST_ALLOWLIST"):
+        monkeypatch.delenv(k, raising=False)
+    assert cli.main(["info"]) == 0          # 바꾸기 전이면 UnicodeEncodeError
+    out.flush()
+    assert "설정 파일".encode("utf-8") in out.buffer.getvalue()
