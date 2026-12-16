@@ -46,6 +46,11 @@ def _post_mcp(base: str, token: str | None) -> int:
 
 
 def main() -> int:
+    if os.name == "nt":  # 결과 줄의 한글이 cp1252 출력에서 죽지 않게(arachne CLI·설치기와 같은 처리)
+        for stream in (sys.stdout, sys.stderr):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if reconfigure:
+                reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8123)
     ap.add_argument("--arachne", default=shutil.which("arachne") or "arachne")
