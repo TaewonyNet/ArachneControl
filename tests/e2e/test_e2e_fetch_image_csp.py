@@ -61,3 +61,15 @@ def test_fetch_image_chunk_upload_bypasses_connect_src_csp_GT_fetch_image(api_ba
             down = httpx.get(f"{api_base}/agent/blob/{blob_id}?op={op}", timeout=5)
             assert down.status_code == 200, f"블롭 다운로드 실패: {down.status_code}"
             assert down.content == FAKE_IMAGE_BYTES, "재조립된 블롭이 원본 이미지와 불일치"
+
+        # 관리 화면 "바이너리 업로드 결과": 헤더로 받아 object URL(blob:)로 보여 준다 — 주소에 토큰 없음
+        with browser_page() as ui:
+            ui.goto(f"{api_base}/ui", wait_until="load")
+            ui.evaluate("([op, v]) => { _calibOp = op; renderBlobResult({action: 'fetch_image', verify: v}); }",
+                        [op, {**v, "content_type": "image/png"}])
+            ui.wait_for_selector("#blobPreview", state="attached")  # 교정 탭이 닫혀 있어 숨김 상태
+            src = ui.get_attribute("#blobPreview", "src")
+            href = ui.get_attribute("#blobDownload", "href")
+            assert src.startswith("blob:") and href == src
+            assert ui.evaluate("(u) => fetch(u).then(r => r.arrayBuffer()).then(b => b.byteLength)", src) == len(
+                FAKE_IMAGE_BYTES)

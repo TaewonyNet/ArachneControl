@@ -1,14 +1,22 @@
 # pyright: reportUnusedParameter=false, reportUnusedCallResult=false
 import logging
 import asyncio
+import secrets
 from contextlib import asynccontextmanager, AsyncExitStack
 from typing import Any
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from arachne import __version__
 from arachne.config import settings
 from arachne.adapters.store.db import init_db
 from arachne.adapters.rate_limit import RateLimitMiddleware
-from arachne.api.deps import get_queue, get_repo, get_telemetry, require_admin
+from arachne.api.deps import (
+    effective_admin_token,
+    get_queue,
+    get_repo,
+    get_telemetry,
+    require_admin,
+)
 from arachne.api.v1.command import router as command_router
 from arachne.api.v1.collect import router as collect_router
 from arachne.api.v1.status import router as status_router
@@ -16,14 +24,42 @@ from arachne.api.v1.metrics import router as metrics_router
 from arachne.api.v1.identity import router as identity_router
 from arachne.api.v1.admin import router as admin_router
 from arachne.api.v1.calibrate import router as calibrate_router
+from arachne.api.v1.tutorial import router as tutorial_router
+from arachne.api.v1.ui import router as ui_router
 from arachne.adapters.log_buffer import LOG_BUFFER
-from arachne.adapters.mcp.server import build_mcp_server, is_mcp_available
+from arachne.adapters.mcp.host_gate import allowed_hostnames, host_allowed
+from arachne.adapters.mcp.server import build_mcp_app, is_mcp_available, mcp_unavailable_reason
 from fastapi.responses import JSONResponse
 
 
 # MCP 서버 인스턴스는 lifespan 기동마다 새로 만든다(★ 아래 게이트 클래스 docstring 참조) —
 # 그래서 정적 마운트 지점이 매 요청 이 dict를 통해 "현재" 서버/ASGI 핸들을 조회한다.
 _MCP_STATE: dict[str, Any] = {"server": None, "asgi": None}
+
+
+def _mcp_request_authorized(scope: Any) -> bool:
+    """`/mcp`도 관리 표면이다 — 관리 API와 같은 토큰(effective_admin_token)으로 보호.
+
+    MCP 클라이언트는 헤더를 붙일 수 있으므로 `Authorization: Bearer <token>` 또는
+    `X-Admin-Token` 헤더만 받는다(쿼리 `?token=`은 프록시/접근 로그에 남아 MCP에선 불허).
+    무인증 모드(ARACHNE_DISABLE_AUTH=1, 명시 토큰 없음)면 통과.
+    """
+    expected = effective_admin_token()
+    if expected is None:
+        return True
+    headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+    provided = headers.get("x-admin-token", "")
+    auth = headers.get("authorization", "")
+    if not provided and auth[:7].lower() == "bearer ":
+        provided = auth[7:].strip()
+    return secrets.compare_digest(provided.encode(), expected.encode())
+
+
+def _mcp_host_allowed(scope: Any) -> bool:
+    """DNS-rebinding 방어: Host(그리고 있으면 Origin)가 이 서버의 알려진 주소여야 한다."""
+    headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+    allowed = allowed_hostnames((settings.PUBLIC_URL, getattr(app.state, "base_url", None)))
+    return host_allowed(headers, allowed)
 
 
 class _MCPGateMiddleware:
@@ -45,6 +81,18 @@ class _MCPGateMiddleware:
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] == "http" and not settings.ENABLE_MCP:
             response = JSONResponse({"detail": "MCP 비활성(ENABLE_MCP=1 필요)"}, status_code=404)
+            await response(scope, receive, send)
+            return
+        if scope["type"] == "http" and not _mcp_host_allowed(scope):
+            response = JSONResponse({"detail": "Invalid Host header"}, status_code=421)
+            await response(scope, receive, send)
+            return
+        if scope["type"] == "http" and not _mcp_request_authorized(scope):
+            response = JSONResponse(
+                {"detail": "관리 토큰이 필요합니다(Authorization: Bearer <ADMIN_TOKEN>)"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
             await response(scope, receive, send)
             return
         asgi = _MCP_STATE.get("asgi")
@@ -170,7 +218,6 @@ async def lifespan(app: FastAPI):
     _retention_worker_idle.set()
     # Run DB initialization on startup
     await init_db(settings.DB_URL)
-    from arachne.api.deps import effective_admin_token
     from arachne.adapters.tunnel import TunnelManager
     _tok = effective_admin_token()
     if _tok is None:
@@ -210,10 +257,14 @@ async def lifespan(app: FastAPI):
             logger.info("터널 미사용(기본) — 로컬 전용. 임시 공개 HTTPS는 ENABLE_TUNNEL=1.")
 
     if _tok is not None:
-        ui_base = app.state.base_url or "http://127.0.0.1:8000"
+        ui_base = app.state.base_url or f"http://127.0.0.1:{settings.ARACHNE_PORT}"
         # 토큰은 콘솔(stdout)에만 출력 — LOG_BUFFER(→ /admin/logs)로 새지 않도록 logger 미사용.
         # (Jupyter식 기동 배너. 토큰이 인메모리 로그/감사 로그에 평문 잔존하면 회수 위험.)
-        print(f"🔑 Arachne WebUI:  {ui_base}/ui?token={_tok}", flush=True)
+        if settings.ENABLE_UI:
+            print(f"🔑 Arachne WebUI:  {ui_base}/ui?token={_tok}", flush=True)
+        else:
+            # 헤드리스 — 관리 API·MCP 는 이 토큰을 X-Admin-Token / Authorization: Bearer 로 쓴다.
+            print(f"🔑 Arachne 관리 토큰(WebUI 꺼짐 — API·MCP 용): {_tok}", flush=True)
         print("   (토큰 고정: ADMIN_TOKEN env. 무인증: ARACHNE_DISABLE_AUTH=1)", flush=True)
 
     # 큐/리포 싱글톤을 현재 이벤트 루프에 새로 바인딩한다.
@@ -247,12 +298,14 @@ async def lifespan(app: FastAPI):
     # 않는다(mcp SDK 문서 권고 패턴: `async with session_manager.run():`을 호스트 앱
     # lifespan 안에서 진입).
     async with AsyncExitStack() as mcp_stack:
-        if is_mcp_available():
-            mcp_server = build_mcp_server()
+        built = build_mcp_app()
+        if built is not None:
+            mcp_server, mcp_asgi = built
             _MCP_STATE["server"] = mcp_server
-            _MCP_STATE["asgi"] = mcp_server.streamable_http_app() if mcp_server is not None else None
-            if mcp_server is not None:
-                await mcp_stack.enter_async_context(mcp_server.session_manager.run())
+            _MCP_STATE["asgi"] = mcp_asgi
+            await mcp_stack.enter_async_context(mcp_server.session_manager.run())
+        elif settings.ENABLE_MCP:
+            logger.warning("ENABLE_MCP=1 이지만 MCP를 켜지 못함: %s", mcp_unavailable_reason())
         yield
         _MCP_STATE["server"] = None
         _MCP_STATE["asgi"] = None
@@ -283,7 +336,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Arachne Control Server",
     description="Browser-session based dynamic control data collection system API",
-    version="0.0.1",
+    version=__version__,
     lifespan=lifespan,
 )
 
@@ -321,6 +374,9 @@ app.include_router(identity_router)
 app.include_router(admin_router, dependencies=[Depends(require_admin)])
 # 라이브 교정 파이프(개방 엔드포인트 포함 — 라우터 내부에서 개별 가드).
 app.include_router(calibrate_router)
+# 튜토리얼 샘플 페이지(공개 정적, 데이터 없음).
+app.include_router(tutorial_router)
+app.include_router(ui_router)  # 관리 WebUI 정적 파일(ENABLE_UI 로 켜고 끔, 인증 불필요 — 비밀 없음)
 
 # MCP 서버 노출(specs/18 Phase6, D-mcp). 기본 OFF(ENABLE_MCP=1 명시 opt-in) — 단,
 # 그 판단과 실제 서버 인스턴스는 **요청/lifespan 기동마다** 다시 확인·재생성한다
@@ -331,7 +387,10 @@ if is_mcp_available():
     app.mount("/mcp", _MCPGateMiddleware())
     logger.info("MCP 서버 코드 로드됨(/mcp) — 활성화는 요청 시점 ENABLE_MCP 설정을 따름(기본 OFF)")
 else:
-    logger.info("mcp SDK 미설치(`uv sync --extra mcp`로 설치 가능) — /mcp 미마운트")
+    logger.log(
+        logging.WARNING if settings.ENABLE_MCP else logging.INFO,
+        "/mcp 미마운트 — %s", mcp_unavailable_reason(),
+    )
 
 @app.get("/health", response_model=dict[str, str])
 async def health_check() -> dict[str, str]:

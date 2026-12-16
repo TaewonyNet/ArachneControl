@@ -11,35 +11,26 @@ import json
 import logging
 import re
 import secrets
+import uuid
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from arachne.adapters.blob_store import BLOBS, MAX_BLOB_BYTES
+from arachne.adapters.mcp.tools import mcp_holds
 from arachne.adapters.session_registry import SESSIONS
 from arachne.api.deps import CollectionRepo, get_repo, require_admin
-from arachne.domain.actions import FrameExtractAction, FrameTourAction, parse_action
+from arachne.domain.actions import StepsError, frame_origin_violation, parse_action, parse_steps
+from arachne.domain.schemas import ClientMeta, CollectionEnvelope
 
 router = APIRouter()
 logger = logging.getLogger("arachne")
 
 _CB_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.]*$")
-
-_DEFAULT_PORT = {"http": 80, "https": 443}
-
-
-def _origin(url: str) -> tuple[str, str, int] | None:
-    """URL → (scheme, host, port) origin 튜플. 기본 포트 정규화. 파싱 불가면 None."""
-    try:
-        p = urlparse(url)
-        if not p.scheme or not p.hostname:
-            return None
-        return (p.scheme, p.hostname, p.port or _DEFAULT_PORT.get(p.scheme, 0))
-    except Exception:
-        return None
 
 
 class TrialRequest(BaseModel):
@@ -49,6 +40,12 @@ class TrialRequest(BaseModel):
 
 class PickRequest(BaseModel):
     on: bool = True
+
+
+class MobileRequest(BaseModel):
+    """모바일 크기 창(CSS 픽셀). 휴대폰~태블릿 범위로 제한."""
+    width: int = Field(default=390, ge=280, le=1280)
+    height: int = Field(default=844, ge=400, le=1600)
 
 
 class RuleRequest(BaseModel):
@@ -63,11 +60,15 @@ class RuleRequest(BaseModel):
 async def poll_js(
     op: str = Query(...),
     cb: str = Query("arachnePoll"),
+    u: str | None = Query(None, max_length=300),
 ) -> Response:
     """GET /agent/poll.js?op=&cb= — 대기 명령 JSONP. 어드민 비활성이면 stop(교정 중에만 폴링)."""
     callback = cb if _CB_RE.match(cb) else "arachnePoll"
-    commands = SESSIONS.drain(op)  # last_poll 갱신(연결). 대기 명령은 절대 드롭 안 함.
-    admin_active = SESSIONS.admin_active(op)
+    # last_poll 갱신(연결). 대기 명령은 절대 드롭 안 함. u(탭 주소)는 http(s)만 보관.
+    url = u if u and u.startswith(("http://", "https://")) else None
+    commands = SESSIONS.drain(op, url)
+    # MCP 에이전트가 점유한 op 도 '관리자 있음' — 그래야 로더가 빠른 폴링을 유지한다.
+    admin_active = SESSIONS.admin_active(op) or mcp_holds(op)
     if not commands and not admin_active and SESSIONS.admin_left(op):
         # 대기 명령이 없고 어드민도 이탈 → 'idle' 신호(로더는 느린 하트비트로 전환,
         # 절대 죽지 않음). 어드민 복귀 시 다시 fast. (교정 중에만 빠른 폴링)
@@ -118,6 +119,17 @@ async def enqueue_pick(op: str = Query(...), body: PickRequest = PickRequest()) 
     return {"queued": True, "op": op, "on": body.on}
 
 
+@router.post("/agent/mobile", dependencies=[Depends(require_admin)])
+async def enqueue_mobile(op: str = Query(...), body: MobileRequest = MobileRequest()) -> dict[str, Any]:
+    """POST /agent/mobile?op= — 연결된 대상 탭에 '모바일 크기 창으로 열기' 버튼을 띄운다.
+
+    관리 화면이 연 창은 대상과 출처가 달라 로더를 심을 수 없다. 연결된 탭(대상과 같은 출처)이
+    사용자 클릭으로 모바일 크기 창을 열고 로더를 넘겨 심는다(loader.ts openMobileWindow).
+    """
+    SESSIONS.enqueue(op, {"cmd": "mobile", "width": body.width, "height": body.height})
+    return {"queued": True, "op": op, "width": body.width, "height": body.height}
+
+
 @router.get("/agent/session", dependencies=[Depends(require_admin)])
 async def get_session(
     op: str = Query(...),
@@ -135,6 +147,40 @@ async def get_session(
     return status
 
 
+async def _check_frame_origin(op: str, validated: Any, repo: Any) -> None:
+    """frame_* 의 다른 출처 대상은 422(판정은 domain.actions.frame_origin_violation — MCP 와 공유)."""
+    bad = frame_origin_violation(validated, await repo.last_client_url(op))
+    if bad:
+        raise HTTPException(status_code=422, detail=f"frame cross-origin 차단: {bad}")
+
+
+class _ReplayBody(BaseModel):
+    steps: list[dict[str, Any]]
+
+
+@router.post("/agent/replay", dependencies=[Depends(require_admin)])
+async def replay_steps(
+    op: str = Query(...),
+    body: _ReplayBody = Body(...),
+    repo: CollectionRepo = Depends(get_repo),
+) -> dict[str, Any]:
+    """POST /agent/replay?op= — 레시피 단계 전체를 검증한 뒤 한 번에 넣는다(교정 "전체 재생").
+
+    MCP run_recipe 와 같은 검증(domain.actions.parse_steps). 틀린 단계가 하나라도 있으면 아무것도 안 넣는다.
+    로더는 받은 순서대로 하나씩, 앞 결과가 서버에 닿은 뒤 다음을 실행한다.
+    """
+    try:
+        validated = parse_steps(body.steps)
+    except StepsError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    for v in validated:
+        await _check_frame_origin(op, v, repo)
+    for v in validated:
+        SESSIONS.enqueue(op, {"cmd": "action", "spec": v.model_dump()})
+    logger.info("[pipe] replay 투입 op=%s steps=%s", op, ",".join(v.action for v in validated))
+    return {"queued": len(validated), "op": op, "actions": [v.action for v in validated]}
+
+
 @router.post("/agent/action", dependencies=[Depends(require_admin)])
 async def enqueue_action(
     op: str = Query(...),
@@ -146,21 +192,7 @@ async def enqueue_action(
         validated = parse_action(body)
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=f"허용되지 않은 액션: {e}")
-    # frame_extract/frame_tour 서버측 same-origin 방어(specs/22 §6): op의 최근 client_meta.url
-    # origin과 다른 origin의 iframe 추출은 422로 거부(클라 검증 우회 대비 심층 방어). 최근 url을
-    # 모르면(수집 이력 없음) 통과 — 클라이언트 origin 검증에 맡긴다.
-    if isinstance(validated, (FrameExtractAction, FrameTourAction)):
-        ref = await repo.last_client_url(op)
-        ref_origin = _origin(ref) if ref else None
-        if ref_origin:
-            urls = [validated.url] if isinstance(validated, FrameExtractAction) else validated.urls
-            for u in urls:
-                uo = _origin(u)
-                if uo and uo != ref_origin:
-                    raise HTTPException(
-                        status_code=422,
-                        detail=f"frame cross-origin 차단: {u} ≠ {ref} origin",
-                    )
+    await _check_frame_origin(op, validated, repo)
     SESSIONS.enqueue(op, {"cmd": "action", "spec": validated.model_dump()})
     logger.info("[pipe] action 투입 op=%s action=%s", op, validated.action)
     return {"queued": True, "op": op, "action": validated.action}
@@ -168,9 +200,14 @@ async def enqueue_action(
 
 @router.get("/api/v1/action-result.json", status_code=202)
 async def action_result(
-    envelope: str = Query(..., description="{op, action, verify}"),
+    envelope: str = Query(..., description="{op, action, verify, u, cid}"),
+    repo: CollectionRepo = Depends(get_repo),
 ) -> dict[str, str]:
-    """GET /api/v1/action-result.json — loader가 액션 실행 + 행위 검증 결과 회신."""
+    """GET /api/v1/action-result.json — loader가 액션 실행 + 행위 검증 결과 회신.
+
+    extract 결과는 데이터 탭(collections)에도 저장한다 — 교정 재생·MCP 로 모은 목록이 화면 미리보기로
+    끝나지 않게. 형태는 사이트 등록 수집과 같다(payload.items = [{field, value}]).
+    """
     try:
         data = json.loads(envelope)
         op = str(data["op"])
@@ -181,7 +218,31 @@ async def action_result(
         "verify": data.get("verify"),
         "payload": data.get("payload"),
     })
+    if data.get("action") == "extract":
+        await _save_extract(repo, op, data)
     return {"status": "ok"}
+
+
+async def _save_extract(repo: Any, op: str, data: dict[str, Any]) -> None:
+    """extract 회신 → collections 1건(stored). 페이지 주소·탭 id 가 없거나 형식이 틀리면 저장하지 않는다."""
+    verify = data.get("verify") or {}
+    page = str(data.get("u") or "")
+    host = urlparse(page).hostname if page.startswith(("http://", "https://")) else None
+    items = verify.get("sample")
+    if not host or not isinstance(items, list):
+        return
+    try:
+        env = CollectionEnvelope(
+            task_id=str(uuid.uuid4()), stage="action", target=host,
+            collected_at=datetime.now(timezone.utc),
+            payload={"source": "extract", "count": verify.get("count"), "items": items},
+            client_meta=ClientMeta(url=page[:300], ua=""), op_id=op, client_id=str(data.get("cid") or ""),
+        )
+    except ValidationError as e:
+        logger.info("[pipe] extract 결과 저장 건너뜀 op=%s: %s", op, e.errors()[0].get("msg"))
+        return
+    await repo.upsert(env, status="stored")
+    logger.info("[pipe] extract 결과 저장 op=%s host=%s items=%d", op, host, len(items))
 
 
 @router.get("/api/v1/blob-chunk.json", status_code=202)
@@ -205,9 +266,12 @@ async def upload_blob_chunk(
         raise HTTPException(status_code=422, detail="잘못된 청크 인덱스")
     blob_id = BLOBS.add_chunk(op, upload_id, idx, total, content_type, data)
     if blob_id is not None:
+        got = BLOBS.get(blob_id, op)
         SESSIONS.set_result(op, {
             "action": "fetch_image",
-            "verify": {"ok": True, "blob_id": blob_id, "content_type": content_type},
+            # size: 조립된 바이트 수(단일 POST /agent/blob 경로와 같은 모양).
+            "verify": {"ok": True, "blob_id": blob_id, "content_type": content_type,
+                       "size": len(got[0]) if got else 0},
             "payload": None,
         })
         logger.info("[pipe] blob 청크 조립 완료 op=%s blob_id=%s", op, blob_id)
@@ -222,11 +286,16 @@ async def upload_blob(request: Request, op: str = Query(...)) -> dict[str, Any]:
     op 토큰이 사실상의 캡(capability)이고, 로더는 admin 토큰을 임베드하지 않는다
     (D-token-priority 유지 — 클라 비유출).
     """
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BLOB_BYTES:  # 본문을 읽기 전에 거절
+        raise HTTPException(status_code=413, detail="블롭 용량 초과")
     body = await request.body()
     if len(body) > MAX_BLOB_BYTES:
         raise HTTPException(status_code=413, detail="블롭 용량 초과")
     content_type = request.headers.get("content-type", "application/octet-stream")
     blob_id = BLOBS.put(op, body, content_type)
+    if blob_id is None:
+        raise HTTPException(status_code=507, detail="블롭 보관 용량 초과 — 잠시 후 다시 시도")
     SESSIONS.set_result(op, {
         "action": "fetch_image",
         "verify": {"ok": True, "blob_id": blob_id, "content_type": content_type, "size": len(body)},
@@ -243,7 +312,32 @@ async def download_blob(blob_id: str, op: str = Query(...)) -> Response:
     if got is None:
         raise HTTPException(status_code=404, detail="블롭을 찾을 수 없거나 만료됨")
     data, content_type = got
-    return Response(content=data, media_type=content_type)
+    return _safe_blob_response(data, content_type)
+
+
+# 브라우저가 이 서버 출처에서 그대로 열어도 스크립트가 돌 수 없는 래스터 이미지 형식만 inline.
+_INLINE_BLOB_TYPES = frozenset({
+    "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp",
+})
+
+
+def _safe_blob_response(data: bytes, content_type: str) -> Response:
+    """업로드 측(공개·무인증)이 정한 content-type 을 그대로 믿지 않는다.
+
+    `text/html`·`image/svg+xml` 블롭을 관리 UI 와 같은 출처에서 inline 으로 내주면 저장형
+    XSS 가 된다(관리 토큰이 같은 출처 localStorage 에 있음). 래스터 이미지만 inline,
+    나머지는 octet-stream 첨부로 내리고, 어느 쪽이든 nosniff + CSP sandbox 를 건다.
+    """
+    mime = (content_type or "").split(";", 1)[0].strip().lower()
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:",
+        "Cache-Control": "no-store",
+    }
+    if mime in _INLINE_BLOB_TYPES:
+        return Response(content=data, media_type=mime, headers=headers)
+    headers["Content-Disposition"] = 'attachment; filename="blob.bin"'
+    return Response(content=data, media_type="application/octet-stream", headers=headers)
 
 
 class RecipeRequest(BaseModel):

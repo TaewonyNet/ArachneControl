@@ -212,3 +212,80 @@ def test_recipe_rejects_bad_step_GT_recipe():
         r = client.post(f"/agent/recipes?op={op}", json={
             "site_id": "s_x", "name": "나쁨", "steps": [{"action": "script", "code": "x"}]})
         assert r.status_code == 422
+
+
+def test_mobile_request_size_validated_GT_mobile_handoff():
+    """GT-mobile-handoff: 모바일 창 크기는 휴대폰~태블릿 범위만(422). 창 넘김 자체는 e2e."""
+    with TestClient(app) as client:
+        op = _new_op(client)
+        assert client.post(f"/agent/mobile?op={op}", json={"width": 10, "height": 844}).status_code == 422
+        assert client.post(f"/agent/mobile?op={op}", json={"width": 390, "height": 844}).status_code == 200
+
+
+def _result(client: TestClient, env: dict) -> None:
+    assert client.get("/api/v1/action-result.json?envelope=" + quote(json.dumps(env))).status_code == 202
+
+
+def test_extract_result_saved_to_collections_GT_action():
+    """GT-action: 탭이 회신한 extract 결과(교정 재생·MCP)는 데이터 탭(collections)에 사이트 등록 수집과
+    같은 형태로 저장된다. 검증용 액션(click 등)이나 페이지 주소가 없는 회신은 저장하지 않는다."""
+    with TestClient(app) as client:
+        op = _new_op(client)
+        items = [{"field": "text", "value": "가죽 필통"}, {"field": "href", "value": "http://shop.test/item/10"}]
+        _result(client, {"op": op, "action": "extract", "u": "http://shop.test/list", "cid": "c_tab1",
+                         "verify": {"count": 1, "items": 2, "sample": items}})
+        _result(client, {"op": op, "action": "click", "u": "http://shop.test/list", "cid": "c_tab1",
+                         "verify": {"found": 1, "dom_delta": 3}})
+        _result(client, {"op": op, "action": "extract", "cid": "c_tab1",
+                         "verify": {"count": 1, "items": 2, "sample": items}})   # 주소 없음
+
+        rows = client.get(f"/api/v1/collections?op={op}").json()["collections"]
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["target"] == "shop.test" and row["status"] == "stored"
+        assert row["payload"]["items"] == items
+        assert row["payload"]["source"] == "extract"
+        # 교정 화면의 "최신 검증/추출"은 그대로
+        assert client.get(f"/agent/session?op={op}").json()["last_result"]["action"] == "extract"
+
+
+def test_export_collections_csv_and_json_GT_export():
+    """GT-export: 저장된 수집을 상품 하나 = 한 줄로 내려받는다(CSV·JSON), 사이트·op 로 거른다."""
+    with TestClient(app) as client:
+        op = _new_op(client)
+        items = [{"field": "text", "value": "노트"}, {"field": "href", "value": "http://exp.test/1"},
+                 {"field": "text", "value": "=SUM(A1)"}, {"field": "href", "value": "http://exp.test/2"}]
+        _result(client, {"op": op, "action": "extract", "u": "http://exp.test/list", "cid": "c_tab1",
+                         "verify": {"count": 2, "items": 4, "sample": items}})
+        _result(client, {"op": op, "action": "extract", "u": "http://other.test/", "cid": "c_tab1",
+                         "verify": {"count": 1, "items": 1, "sample": [{"field": "text", "value": "딴곳"}]}})
+
+        r = client.get(f"/api/v1/collections/export?format=csv&op={op}&target=exp.test")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+        assert "attachment" in r.headers["content-disposition"]
+        lines = r.content.decode("utf-8-sig").splitlines()
+        assert lines[0] == "received_at,target,source,text,href"
+        assert [ln.split(",", 2)[2] for ln in lines[1:]] == [
+            "extract,노트,http://exp.test/1", "extract,'=SUM(A1),http://exp.test/2"]
+
+        j = client.get(f"/api/v1/collections/export?format=json&op={op}").json()
+        assert {row["target"] for row in j["rows"]} == {"exp.test", "other.test"} and len(j["rows"]) == 3
+        assert client.get(f"/api/v1/collections?op={op}&target=other.test").json()["count"] == 1
+
+
+def test_replay_enqueues_all_steps_atomically_GT_recipe():
+    """GT-recipe: 전체 재생은 서버가 단계를 전부 검증한 뒤 한 번에 넣는다(UI·MCP 같은 함수).
+    틀린 단계가 하나라도 있으면 아무것도 넣지 않는다."""
+    with TestClient(app) as client:
+        op = _new_op(client)
+        bad = client.post(f"/agent/replay?op={op}", json={"steps": [
+            {"action": "click", "selector": "#more"}, {"action": "script", "code": "alert(1)"}]})
+        assert bad.status_code == 422 and "2번째" in bad.json()["detail"]
+        assert client.get(f"/agent/poll.js?op={op}").text.count('"action"') == 0
+
+        steps = [{"action": "click", "selector": "#more"}, {"action": "wait", "ms": 500},
+                 {"action": "extract", "selector": "a.name", "fields": ["text", "href"]}]
+        r = client.post(f"/agent/replay?op={op}", json={"steps": steps})
+        assert r.status_code == 200 and r.json()["queued"] == 3
+        poll = client.get(f"/agent/poll.js?op={op}").text
+        assert poll.index('"click"') < poll.index('"wait"') < poll.index('"extract"')

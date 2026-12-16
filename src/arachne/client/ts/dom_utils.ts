@@ -86,3 +86,106 @@ export function extractItems(selector: string, fields: string[], root?: Document
     });
     return results;
 }
+
+// --- observe: 에이전트용 페이지 구조 요약 ----------------------------------
+// 에이전트는 DOM 을 못 본다. 반복 요소 묶음(목록 후보)·버튼·입력칸을 셀렉터와 함께 돌려줘
+// 그 셀렉터를 그대로 click/extract 에 쓰게 한다. 결과는 GET 비콘으로 가므로 작게 자른다.
+
+export interface ObservedGroup { selector: string; count: number; sample: string[] }
+export interface ObservedControl { selector: string; matches: number; text: string }
+export interface ObservedInput { selector: string; type: string; name: string; placeholder: string }
+export interface PageSummary {
+    title: string;
+    url: string;
+    headings: string[];
+    lists: ObservedGroup[];
+    buttons: ObservedControl[];
+    inputs: ObservedInput[];
+    links: number;
+}
+
+var CLASS_TOKEN = /^[A-Za-z_-][A-Za-z0-9_-]*$/;
+
+export function shortText(el: Element, max: number): string {
+    var raw = (el as HTMLElement).innerText || el.textContent || "";
+    var t = raw.replace(/\s+/g, " ").trim();
+    return t.length > max ? t.slice(0, max) + "…" : t;
+}
+
+function isArachneUi(el: Element): boolean {
+    var cur: Element | null = el;
+    while (cur) {
+        if (cur.id && cur.id.indexOf("__arachne") === 0) { return true; }
+        cur = cur.parentElement;
+    }
+    return false;
+}
+
+function controlSelector(el: Element): string {
+    if (el.id && CLASS_TOKEN.test(el.id)) { return "#" + el.id; }
+    return genSelector(el);
+}
+
+export function summarizePage(doc: Document): PageSummary {
+    var body = doc.body;
+    var groups: Record<string, ObservedGroup> = {};
+    var order: string[] = [];
+    if (body) {
+        body.querySelectorAll("[class]").forEach(function(el) {
+            if (isArachneUi(el)) { return; }
+            var cls = ((el.getAttribute("class") || "").trim().split(/\s+/)[0]) || "";
+            if (!CLASS_TOKEN.test(cls)) { return; }
+            var key = el.tagName.toLowerCase() + "." + cls;
+            var g = groups[key];
+            if (!g) { g = groups[key] = { selector: key, count: 0, sample: [] }; order.push(key); }
+            g.count++;
+            if (g.sample.length < 3) {
+                var t = shortText(el, 60);
+                if (t) { g.sample.push(t); }
+            }
+        });
+    }
+    var lists = order.map(function(k) { return groups[k]; })
+        .filter(function(g) { return g.count >= 3 && g.sample.length > 0; })
+        .sort(function(a, b) { return b.count - a.count; })
+        .slice(0, 8);
+
+    var buttons: ObservedControl[] = [];
+    doc.querySelectorAll("button, [role=button], input[type=submit], input[type=button]").forEach(function(el) {
+        if (buttons.length >= 12 || isArachneUi(el)) { return; }
+        var sel = controlSelector(el);
+        var text = shortText(el, 40) || (el.getAttribute("value") || el.getAttribute("aria-label") || "");
+        buttons.push({ selector: sel, matches: doc.querySelectorAll(sel).length, text: text });
+    });
+
+    var inputs: ObservedInput[] = [];
+    doc.querySelectorAll("input:not([type=hidden]):not([type=submit]):not([type=button]), textarea, select")
+        .forEach(function(el) {
+            if (inputs.length >= 8 || isArachneUi(el)) { return; }
+            inputs.push({
+                selector: controlSelector(el),
+                type: (el.getAttribute("type") || el.tagName.toLowerCase()),
+                name: el.getAttribute("name") || "",
+                placeholder: el.getAttribute("placeholder") || "",
+            });
+        });
+
+    var headings: string[] = [];
+    doc.querySelectorAll("h1, h2, h3").forEach(function(el) {
+        if (headings.length < 6 && !isArachneUi(el)) {
+            var t = shortText(el, 60);
+            if (t) { headings.push(t); }
+        }
+    });
+
+    var loc = doc.location;
+    return {
+        title: shortText({ innerText: doc.title } as unknown as Element, 80),
+        url: loc ? loc.origin + loc.pathname : "",
+        headings: headings,
+        lists: lists,
+        buttons: buttons,
+        inputs: inputs,
+        links: doc.querySelectorAll("a[href]").length,
+    };
+}

@@ -1,38 +1,15 @@
 /**
  * GT-uistep — 교정 타임라인의 ACTION_SCHEMA 단위테스트(bun test).
  *
- * admin.py 인라인 UI의 실제 ACTION_SCHEMA(+ 보조 순수함수)를 추출해 검증(중복·드리프트 없음).
- * v1.2.2부터 액션별 arg/arg2/arg3/arg4 포지셔널 폼(구 stepFormSpec/buildStep) 대신, 액션
- * 하나 = 스키마 엔트리 하나(필드 정의 + toPayload/fromPayload 왕복 변환)로 표준화됐다 —
- * UX 검토(클릭 이동 입력 마찰) Phase 0 표준화 항목.
+ * 배포되는 그대로의 src/arachne/ui/schema.js(tsc 산출물, 스크립트 모드)를 평가해 검사한다.
+ * 칸 정의가 서버 모델과 맞는지는 tsc(생성 타입 actions.gen.d.ts)가, 동작은 이 테스트가 본다.
  */
 import { expect, test } from "bun:test";
 import { readFileSync } from "fs";
+import { join } from "path";
 
-const src = readFileSync("src/arachne/api/v1/admin.py", "utf8");
-
-function extractConst(name: string): string {
-    // "const NAME = {" 부터, 맨 앞 컬럼에서 시작하는 "};" 줄(대입 종료)까지 — 중첩 객체/함수의
-    // 내부 "}," 는 세미콜론으로 끝나지 않으므로 이 경계와 섞이지 않는다.
-    const re = new RegExp("const " + name + " = \\{[\\s\\S]*?\\n\\};");
-    const mm = src.match(re);
-    if (!mm) { throw new Error("admin.py에서 " + name + " 추출 실패"); }
-    return mm[0];
-}
-function extractFn(name: string): string {
-    const re = new RegExp("function " + name + "\\([^)]*\\)\\{[\\s\\S]*?\\n\\}");
-    const mm = src.match(re);
-    if (!mm) { throw new Error("admin.py에서 " + name + " 추출 실패"); }
-    return mm[0];
-}
-
-// 세 조각(스키마 + 두 순수함수)을 함께 평가해야 서로의 참조(ACTION_SCHEMA 클로저)가 풀린다.
-const combined = [
-    extractConst("ACTION_SCHEMA"),
-    extractFn("defaultValuesFor"),
-    extractFn("stepArgSummary"),
-].join("\n");
-const mod = new Function(combined + "; return {ACTION_SCHEMA, defaultValuesFor, stepArgSummary};")() as {
+const code = readFileSync(join(import.meta.dir, "..", "schema.js"), "utf8");
+const mod = new Function(code + "; return {ACTION_SCHEMA, defaultValuesFor, stepArgSummary};")() as {
     ACTION_SCHEMA: Record<string, {
         fields: Array<{ key: string; type: string; required?: boolean; default?: unknown }>;
         toPayload: (v: Record<string, unknown>) => Record<string, unknown>;

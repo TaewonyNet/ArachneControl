@@ -5,7 +5,7 @@
 format)으로 재노출한다. 새 무거운 의존성(prometheus_client) 없이 표준 텍스트 포맷을
 직접 구성 — 인메모리 카운터 6개뿐이라 그 정도로 충분하다(과설계 금지).
 """
-from pathlib import Path
+from arachne import __version__
 from fastapi import APIRouter, Depends
 from fastapi.responses import PlainTextResponse
 from arachne.api.deps import get_telemetry, TelemetryTracker
@@ -25,14 +25,6 @@ _COUNTER_HELP: dict[str, str] = {
 }
 
 
-def _read_version() -> str:
-    version_file = Path(__file__).resolve().parent.parent.parent.parent.parent / "VERSION"
-    try:
-        return version_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        return "unknown"
-
-
 @router.get("/metrics", response_class=PlainTextResponse)
 async def get_metrics(telemetry: TelemetryTracker = Depends(get_telemetry)) -> PlainTextResponse:
     metrics = telemetry.get_all()
@@ -44,6 +36,6 @@ async def get_metrics(telemetry: TelemetryTracker = Depends(get_telemetry)) -> P
         lines.append(f"{metric} {metrics.get(name, 0)}")
     lines.append("# HELP arachne_build_info 빌드 정보(항상 1, version 라벨로 구분)")
     lines.append("# TYPE arachne_build_info gauge")
-    lines.append(f'arachne_build_info{{version="{_read_version()}"}} 1')
+    lines.append(f'arachne_build_info{{version="{__version__}"}} 1')
     body = "\n".join(lines) + "\n"
     return PlainTextResponse(content=body, media_type=_CONTENT_TYPE)

@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 # 연결 판정 임계 — 느린 하트비트(8s) + 탭 전환 지연을 흡수하도록 넉넉히.
-CONNECTED_WINDOW_SECONDS = 20.0
+# 연결 판정 창. 관리 화면이 없을 때 로더의 느린 폴링이 20초(loader.ts POLL_SLOW)라, 창이 같으면
+# 폴링 사이마다 '연결 끊김'으로 깜빡인다(에이전트의 list_sessions 가 빈 목록을 볼 수 있음) — 여유를 둔다.
+CONNECTED_WINDOW_SECONDS = 30.0
 # 어드민 비활성 판정 — 이 시간 넘게 교정창을 안 보면 로더에 '느려져'(idle) 신호.
 # (관리자 탭이 백그라운드로 가면 브라우저가 폴링을 스로틀하므로 여유를 둔다)
 ADMIN_IDLE_SECONDS = 10.0
@@ -20,7 +22,8 @@ SESSION_TTL_SECONDS = 1800.0
 
 
 class _Session:
-    __slots__ = ("last_poll", "pending", "last_result", "last_result_at", "last_admin", "last_extract")
+    __slots__ = ("last_poll", "pending", "last_result", "last_result_at", "last_admin", "last_extract",
+                 "last_url", "result_seq")
 
     def __init__(self) -> None:
         self.last_poll: datetime | None = None
@@ -29,6 +32,8 @@ class _Session:
         self.last_result_at: datetime | None = None
         self.last_admin: datetime | None = None  # 어드민 교정창 활성 표시
         self.last_extract: dict[str, Any] | None = None  # 추출 결과는 별도 보존(검증에 안 덮임)
+        self.last_url: str | None = None  # 로더가 폴링 때 알려 준 탭 주소(쿼리·해시 제외)
+        self.result_seq: int = 0  # 결과 회신마다 +1 — MCP action 이 "내 액션의 결과"를 기다리는 기준
 
 
 class SessionRegistry:
@@ -71,12 +76,14 @@ class SessionRegistry:
         with self._lock:
             self._get(op).pending.append(command)
 
-    def drain(self, op: str) -> list[dict[str, Any]]:
+    def drain(self, op: str, url: str | None = None) -> list[dict[str, Any]]:
         """loader 폴링: 대기 명령을 반환하고 비운다. last_poll 갱신(연결 표시)."""
         with self._lock:
             self._maybe_evict()
             s = self._get(op)
             s.last_poll = datetime.now(timezone.utc)
+            if url:
+                s.last_url = url
             cmds = s.pending
             s.pending = []
             return cmds
@@ -87,6 +94,7 @@ class SessionRegistry:
             s = self._get(op)
             s.last_result = result
             s.last_result_at = datetime.now(timezone.utc)
+            s.result_seq += 1
             # 추출(목록) 결과는 별도 보존 — 뒤따르는 다른 액션 검증에 덮이지 않게.
             if result.get("action") == "extract":
                 s.last_extract = result
@@ -114,6 +122,28 @@ class SessionRegistry:
             if s is None or s.last_admin is None:
                 return False
             return (datetime.now(timezone.utc) - s.last_admin).total_seconds() > ADMIN_IDLE_SECONDS
+
+    def result_since(self, op: str, seq: int) -> tuple[int, dict[str, Any] | None]:
+        """(현재 seq, seq 이후 들어온 마지막 결과 또는 None) — MCP action 의 완료 대기용."""
+        with self._lock:
+            s = self._sessions.get(op)
+            if s is None:
+                return 0, None
+            return s.result_seq, (s.last_result if s.result_seq > seq else None)
+
+    def connected_sessions(self) -> list[dict[str, Any]]:
+        """지금 폴링 중인(연결된) 탭 목록 — 에이전트가 op 를 찾는 용도."""
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._maybe_evict()
+            out = []
+            for op, s in self._sessions.items():
+                if s.last_poll is None:
+                    continue
+                age = (now - s.last_poll).total_seconds()
+                if age <= CONNECTED_WINDOW_SECONDS:
+                    out.append({"op": op, "url": s.last_url, "last_poll_age_s": round(age, 1)})
+            return sorted(out, key=lambda r: r["last_poll_age_s"])
 
     def status(self, op: str) -> dict[str, Any]:
         """UI 폴링: 연결 여부 + 최신 결과."""

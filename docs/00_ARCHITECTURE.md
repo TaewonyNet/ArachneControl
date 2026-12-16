@@ -65,6 +65,13 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | GET | `/api/v1/collect/{task_id}` | 조회(stage별, **status 포함**) | `specs/20` |
 | GET | `/status` | 카운터·버전 | `specs/20` |
 | GET | `/health` | 헬스 | — |
+| GET | `/agent/loader.v2.js?op=` · `/agent/commands.js` | v2 인터프리터·커맨드 발행(현행 북마크릿 진입점) | `specs/16` |
+| POST | `/agent/action` · `/agent/replay` | 교정 단발 액션 · 레시피 전체 재생(관리) | `specs/17` |
+| GET | `/api/v1/collections/export?format=csv\|json` | 수집 데이터 표 내려받기(관리) | `specs/20` |
+| GET | `/metrics` | Prometheus 카운터 | `specs/06` |
+| GET | `/ui` · `/ui/{name}` | 관리 WebUI 정적 파일(`ENABLE_UI`) | — |
+| — | `/mcp/` | MCP 서버(`ENABLE_MCP`, 관리 토큰) | `specs/18` |
+| GET | `/tutorial/shop.html` · `/tutorial/item/{id}` | 튜토리얼 샘플 상점·상세 | — |
 
 ### 4.2 핵심 데이터 계약 (실 구현 일치)
 - `TaskPayload`(발행) = `{task_id, target, version, script, actions[], collect_endpoint, ttl_seconds}` *(sig 제거, D-hmac-drop)*
@@ -101,7 +108,7 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | D-게이트 | 완료 = `scripts/verify.py` exit 0 (거짓green 차단) |
 | D-보안유보 | ~~1차 `sig=null` 미검증~~ → **D-auth-token·D-hmac-drop으로 대체**(토큰 기본 ON, sig 死코드 제거) |
 | D-법무유보 | 로컬/지정 타겟만, 실타겟 수집은 운영 게이트 |
-| D-무UI | 대시보드 UI 금지, 클라이언트는 최소 정적 |
+| D-무UI | ~~대시보드 UI 금지~~ → **D-ui-split으로 대체**(관리 UI 는 API 의 클라이언트, `src/arachne/ui/` 정적 파일, `ENABLE_UI` 로 끔) |
 | D-확장 | 저장/큐 인터페이스 교체로 Postgres/MQ 전환 |
 | **D-auth-token** | 관리 인증 **기본 ON**(Jupyter식). 토큰 미설정 시 기동 시 자동 생성·접속 URL 로그. `ADMIN_TOKEN` 설정=안정 토큰, `ARACHNE_DISABLE_AUTH=1`=무인증(경고). fail-open 폐기 (`specs/08 §5`) |
 | **D-hmac-drop** | `HMAC_SECRET`·`sig` 필드 **제거**(선언만·검증 0의 死코드). 무결성 필요 시 *실구현*으로 재도입 (`specs/08 §6`) |
@@ -122,7 +129,7 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | **D-es2017** | 클라 컴파일 타깃 **ES2017**(대상 폰 전부 지원·async 네이티브). ES5 불요 |
 | **D-siteid** | merge 키 = **불투명 site_id 인덱스**(surrogate), 호스트네임은 가변 라벨. 자동매핑+수동발급. 리네임해도 데이터 불변 (`specs/16`) |
 | **D-sync** | 크로스 디바이스 = **서버 허브 + 쿠키(cursor) + localStorage(array) + date-delta pull** (`specs/16`) |
-| **D-actions** | **(Phase5)** 교정/수집 = **타입 액션 시퀀스(변형) → 추출** 레시피. 화이트리스트(`click/drag/scroll/hover/wait/swipe/type/extract/read_clipboard/fetch_image/frame_extract/frame_tour`)만, `script` eval 금지(교정 경계). 단일소스 Pydantic (`specs/17`·`specs/22`) |
+| **D-actions** | **(Phase5)** 교정/수집 = **타입 액션 시퀀스(변형) → 추출** 레시피. 화이트리스트(`click/drag/scroll/hover/wait/swipe/type/extract/read_clipboard/fetch_image/frame_extract/frame_tour` + MCP 전용 읽기 `observe`)만, `script` eval 금지(교정 경계). 레시피 단계 수 상한 `MAX_STEPS=20`. 단일소스 Pydantic (`specs/17`·`specs/22`) |
 | **D-read-clipboard** | **(실험적)** `read_clipboard` 액션 — `navigator.clipboard.readText()` 결과 회신. 브라우저 clipboard-read 권한 사전 승인 + 호출 시점 탭 포커스가 둘 다 필요(브라우저가 강제, 자동화가 우회 불가) — 백그라운드 탭 운용 전제인 라이브 파이프 일반 용도엔 부적합, 탭을 계속 전면에 띄워두는 특수 케이스용. 권한 승인은 로더 `src ?requestClipboard=1` opt-in 시 시작 시점에 `readText()` 1회 호출로 네이티브 프롬프트를 유도(결과는 버림) — `allowScript`와 동일한 opt-in 패턴(`specs/16`) |
 | **D-fetch-image** | **(실험적)** `fetch_image` 액션 — 로그인 세션에 묶인 이미지를 URL만으로는 제3자가 못 가져가는 문제 해결. 로더가 인증된 페이지 컨텍스트에서 `fetch(imgEl.src, {credentials:"include"})`로 다운로드 → 바이트 업로드는 **항상 D-blob-chunk 청크 경로**(아래)를 씀. `assets.grok.com` 실측: 서명 없는 직접 curl은 403(세션 필요), 페이지 내부 fetch는 CORS `access-control-allow-credentials:true` 확인됨. `last: bool` 옵션 — 매칭 요소 중 첫 번째(기본) 대신 마지막(문서 순서)을 대상으로, 대화형 UI에서 최신 메시지 이미지를 집을 때 사용 |
 | **D-blob-chunk** | **(실측 대응)** `fetch_image`의 실제 업로드 채널 — `<img src>` GET 비콘을 base64 청크로 나눠 순차 전송(`GET /api/v1/blob-chunk.json`, HTTP/2 헤더 크기 실측 상한 ~65KB 대비 여유있게 분할), 서버(`adapters/blob_store.py`의 `BlobStore.add_chunk`)가 `idx`/`total`로 재조립해 op-스코프 휘발성 블롭 스토어(TTL 10분)에 보관 → 운영자가 `GET /agent/blob/{id}?op=`(admin 인증)로 회수. **로더는 이 경로만 쓴다** — `POST /agent/blob`(무인증, action-result와 동일 신뢰 경계)도 서버에 남아있지만 현재 로더 코드는 호출하지 않음(직접 API 클라이언트·향후 확장 브리지 전용, `specs/23` §4). 실측(grok.com): `connect-src`가 임의 외부 도메인 `fetch()`를 차단해도 `img-src`는 `https:` 와일드카드를 두는 경우가 흔해 GET 비콘은 통과 |
@@ -134,14 +141,15 @@ E2E 시드 시나리오(`tests/e2e`·`tests/integration`)로 자동 증명된다
 | **D-repo-mono** | `SqliteCollectionRepository` **단일 유지(분리 안 함)** — 내부 소규모라 분리 비용>이득. **재검토 트리거**: 다중 작성자·머지충돌·이해난이도 발생 시 |
 | **D-pna** | ★ **공개 사이트엔 공개 URL 필수.** 브라우저 Private Network Access가 *공개페이지→localhost* 차단(CSP·self-signed 무관). 실측: cloudflared 공개 URL로만 실 네이트 수집 성공. self-signed https는 로컬 직접 테스트용만 |
 | **D-csp-script-src** | ★ **실측: 북마크릿 자체는 CSP 무관하게 실행되지만, 그 안에서 만드는 `<script src=로더>`는 대상 페이지의 `script-src` 검사를 받는다** — 로더 진입점 자체가 막히면 이후 D-CSP(connect-src 우회)·D-fetch-image(img-beacon 우회) 같은 폴백도 무의미. 도메인 화이트리스트형 CSP(예: GA·GTM만 허용)는 Arachne origin이 목록에 없어 로더가 안 실린다 — "그 페이지에서 GA가 동작한다"가 "로더도 실린다"를 보장하지 않는다(GA는 초대된 손님, 로더는 아님). nonce/hash형은 더 강함 — 브라우저가 이미 실행된 스크립트 태그의 nonce를 DOM에서 재열람하지 못하게 막아(`getAttribute('nonce')` 빈 문자열 반환, 탈취 방지 스펙) 기존 태그의 nonce를 훔쳐 재사용하는 것도 불가능. 실측 차단: github.com(자체 CDN 단일 도메인 고정)·accounts.google.com(nonce, 외부 도메인 목록 無)·twitter.com/x.com·facebook.com·paypal.com(nonce+명시적 도메인 목록)·stripe.com(스크립트 SHA-256 해시 고정 — 가장 강함, 도메인/nonce보다 우회 여지 없음). 실측 통과: chase.com(`script-src`/`default-src` 미지정, 사실상 무제한 — "대기업=엄격"이 아니라 "CSP를 얼마나 꼼꼼히 설정했는가"가 관건)·google.com 메인(`Content-Security-Policy-Report-Only` — 강제 아닌 리포트 전용). **부분 완화 — 인라인 북마크릿** (`_build_bookmarklet_inline`, `loader.v2.iife.js`, `resolveScriptMeta()`의 `window.__ARACHNE_INLINE__` 우선 분기): `<script src>`로 "불러오는" 대신 로더 전체를 북마크릿 본문에 직접 실행 — 북마크릿의 `javascript:` 실행 자체는 script-src 검사 밖이라 최초 로더 기동은 성립한다(실측: script-src 'self' 로컬 픽스처에서 `window.__arachneV2Loaded===true` 확인, `test_e2e_inline_bookmarklet_csp.py`). **하지만 이건 절반짜리다** — 로더가 이후 커맨드 수신에 쓰는 `doPoll()`/`loadCommandProgram()`/`handleSync()`도 전부 **또 다른 외부 origin `<script src>` JSONP**라 똑같은 script-src에 걸린다. 즉 인라인 북마크릿은 "로더가 뜨는 것"만 해결하고 "서버와 통신하는 것"은 못 푼다(같은 픽스처에서 `connected` 계속 `False` 실측 확인). 진짜 원인: 실행 위치(같은 출처 주입 vs iframe)와 무관하게, 실행 중인 코드는 항상 **자신이 돌고 있는 페이지의 CSP**를 그대로 적용받는다 — 외부와의 모든 송수신은 그 페이지가 허용한 채널(`img-src`=비콘·`script-src`=JSONP·`connect-src`=fetch/XHR·`frame-src`=iframe+postMessage·`form-action`=숨김iframe폼)안에서만 가능하고, 이 채널들이 전부 동시에 자기 출처로만 잠겨 있으면 브라우저 JS로는 정말 방법이 없다(설계 의도, 결함 아님). **iframe 방식은 검토 후 기각** — 메인 프레임을 Arachne 소유 페이지로 두고 대상 사이트를 iframe으로 담는 안은 SOP(cross-origin `contentDocument` 접근 자체가 차단, `D-frame`이 정확히 이 이유로 same-origin만 허용)와 `frame-ancestors`(대상이 임베딩 자체를 거부 — 실측: twitter.com·chase.com 모두 명시적 차단) 이중 장벽이라 지금 방식보다 후퇴. **실패 가시화**: script-src가 로더 진입 자체를 막으면 로더 코드가 아예 안 떠서 스스로 알릴 수 없으므로, 북마크릿 바깥(항상 실행되는 특권 컨텍스트)의 워치독이 `window.__arachneV2Loaded` 미달 시 `alert()`. 로더는 떴는데 폴링만 막히는 경우는 `doPoll()`이 연속 3회 실패 시 화면 배너(`#__arachne_connfail`)로 알림 — 둘 다 조용히 죽는 대신 사람이 바로 알아채게(`test_e2e_inline_bookmarklet_csp.py`). **잔여 문제(폴링 채널)의 완전한 해법은 브라우저 확장** — 콘텐츠 스크립트는 격리된 실행 컨텍스트라 페이지 CSP를 아예 적용받지 않음(`specs/23_extension_bridge`, 계획 단계·미구현). |
-| **D-mcp** | ✅ **(Phase6, S0+S1 서버 등록 v1.2.0)** 라이브 파이프를 **MCP 도구**로 노출(에이전트 제어 수집). **봇 회피·대량 스크래핑은 비목표**. 스코프 S0(읽기전용)→S1(단발 액션)→S2(레시피 합성, 미구현), **S3 팬아웃 금지**. 가드레일=host allowlist(기본 거부)·동시성 상한·rate-limit·op TTL을 **코드 상수+게이트로 강제**. 실제 노출은 `adapters/mcp/server.py`(mcp SDK `FastMCP`, `arachne[mcp]` opt-in extra)를 `main.py`가 `/mcp`에 마운트 — `ENABLE_MCP`(기본 OFF) 요청시점 동적 게이트(D-mcp-fresh-lifespan 참조) (`specs/18`) |
+| **D-mcp** | ✅ **(Phase6, S0+S1 서버 등록 v1.2.0)** 라이브 파이프를 **MCP 도구**로 노출(에이전트 제어 수집). **봇 회피·대량 스크래핑은 비목표**. 스코프 S0(읽기전용)→S1(단발 액션)→S2(레시피 합성, 미구현), **S3 팬아웃 금지**. 가드레일=host allowlist(기본 `localhost,127.0.0.1,::1` 만 — `MCP_HOST_ALLOWLIST`, 빈 값=전부 거부, 목록 밖 host 는 `connect` 에서 바로 거부)·동시성 상한·rate-limit·op TTL을 **코드 상수+게이트로 강제**. 실제 노출은 `adapters/mcp/server.py`(mcp SDK `FastMCP`, `arachne[mcp]` opt-in extra)를 `main.py`가 `/mcp`에 마운트 — `ENABLE_MCP`(기본 OFF) 요청시점 동적 게이트(D-mcp-fresh-lifespan 참조) (`specs/18`) |
 
 ### 5.1 하드닝 결정 (전수 리뷰 P0~P2 반영 — secure-by-default·무손실 자동화)
 
 | ID | 결정 |
 |---|---|
 | **D-boot-recover** | 기동 시 `reprocess_received()` 자동 실행 → `received` 정체분 무손실 자동 복구(§4.3-4). 큐 드롭은 `queue_dropped` 카운터 관측 (`specs/30`·`specs/40`·`specs/06`) |
-| **D-auth-uifree** | 관리 인증 면제는 `require_admin` 내부 화이트리스트(`_AUTH_EXEMPT_PATHS={"/ui"}`)로 **정식 처리**. 구 import-시점 monkeypatch(`_patch_auth`) **폐기** — 보안 정합성이 임포트 순서에 의존하지 않는다 (`specs/08 §5`) |
+| **D-auth-uifree** | 관리 WebUI 는 admin 라우터 밖의 정적 파일(`api/v1/ui.py` → `src/arachne/ui/`)이라 인증 면제 목록이 필요 없다(`_AUTH_EXEMPT_PATHS` 비움). 화면엔 비밀이 없고, 관리 API 호출은 브라우저에 저장한 토큰을 `X-Admin-Token` 헤더로 붙인다. 구 import-시점 monkeypatch(`_patch_auth`) **폐기** (`specs/08 §5`) |
+| **D-ui-split** | **기능은 서버 API, 관리 UI 는 그 클라이언트이며 끌 수 있다**(`ENABLE_UI`, `serve --no-ui`). UI 는 Python 문자열 안 인라인 HTML/JS 에서 `src/arachne/ui/`(index.html + `ts/` → tsc 스크립트 모드 산출물)로 분리 — 타입 검사·단위 테스트 가능. 레시피 재생은 서버 한 곳(`POST /agent/replay` = MCP `run_recipe` 와 같은 `parse_steps`). 칸 정의는 화면 전용이되 Pydantic 생성 타입(`actions.gen.d.ts`)으로 서버와 묶는다. 배포는 통합 유지(같은 서버·포트·설치) |
 | **D-token-priority** | `effective_admin_token()` 우선순위 단일화: ADMIN_TOKEN(명시) > DISABLE_AUTH(무인증) > 자동생성. ADMIN_TOKEN이 DISABLE_AUTH보다 **우선**(fail-secure). 토큰 비교 timing-safe(`compare_digest`). 토큰은 **콘솔 전용**(LOG_BUFFER/`/admin/logs` 미노출) (`specs/08 §5`) |
 | **D-script-optin** | 클라 `script` 커맨드(`new Function` eval, RCE 표면)는 **기본 비활성**. 로더 `src`에 `?allowScript=1` 명시(운영자 opt-in) 시에만 실행. 미허용 시 드롭+`console.warn` (`specs/16`·`specs/50`) |
 | **D-beacon-origin** | 클라 `beacon` 송출 대상(`to`)을 **서버 오리진으로 제한**(임의 외부 exfil 차단). 타 오리진은 드롭+경고 (`specs/16`) |

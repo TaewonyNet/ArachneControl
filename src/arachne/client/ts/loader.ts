@@ -11,6 +11,8 @@
 
 import type { Command } from "./commands";
 import { genSelector, extractItems, parseScriptSrc, swipeVector } from "./dom_utils";
+import { browserEnv, createActionRunner } from "./actions";
+import type { ActionSpec } from "./actions";
 import type { Item } from "./dom_utils";
 
 // ---------------------------------------------------------------------------
@@ -24,7 +26,9 @@ interface InlineMeta {
     requestClipboard?: boolean;
 }
 
-function resolveScriptMeta(): { origin: string; op: string; allowScript: boolean; requestClipboard: boolean } {
+function resolveScriptMeta(): {
+    origin: string; op: string; allowScript: boolean; requestClipboard: boolean; inline: boolean; handoff: boolean;
+} {
     // 인라인 북마크릿 경로(D-csp-script-src 대응): <script src> 없이 로더 전체를
     // 북마크릿 본문에 직접 실행하는 경우(대상 사이트 script-src가 외부 스크립트 태그를
     // 막을 때), document.currentScript가 없다 — 북마크릿이 실행 직전에 심어둔
@@ -34,6 +38,7 @@ function resolveScriptMeta(): { origin: string; op: string; allowScript: boolean
         return {
             origin: inline.origin, op: inline.op,
             allowScript: inline.allowScript === true, requestClipboard: inline.requestClipboard === true,
+            inline: true, handoff: false,
         };
     }
 
@@ -60,14 +65,21 @@ function resolveScriptMeta(): { origin: string; op: string; allowScript: boolean
     // 권한 프롬프트를 띄운다 — 결과는 버리고 오직 프롬프트 노출용. 기본 비활성(불필요한
     // 사이트에서 뜬금없이 권한 팝업이 뜨지 않도록).
     var reqClip = false;
+    // handoff=1: 연결된 탭이 연 모바일 크기 창에 넘겨받은 로더(아래 openMobileWindow) —
+    // 사이트 자동 수집(commands.js)을 다시 돌리지 않는다(같은 페이지 중복 수집 방지).
+    var handoff = false;
     try {
         if (src) {
             var u = new URL(src);
             allow = u.searchParams.get("allowScript") === "1";
             reqClip = u.searchParams.get("requestClipboard") === "1";
+            handoff = u.searchParams.get("handoff") === "1";
         }
-    } catch (e) { /* 파싱 실패 = 둘 다 비활성 유지 */ }
-    return { origin: meta.origin, op: meta.op, allowScript: allow, requestClipboard: reqClip };
+    } catch (e) { /* 파싱 실패 = 전부 비활성 유지 */ }
+    return {
+        origin: meta.origin, op: meta.op, allowScript: allow, requestClipboard: reqClip,
+        inline: false, handoff: handoff,
+    };
 }
 
 var _meta = resolveScriptMeta();
@@ -233,7 +245,9 @@ function handleSync(c: Extract<Command, { cmd: "sync" }>): void {
         try { delete win[cbName]; } catch (e) { win[cbName] = undefined; }
     };
     var s = document.createElement("script");
+    // target: 이 페이지의 호스트 — 서버는 이 사이트 데이터만 준다(다른 사이트 수집분이 이 저장소로 안 넘어옴).
     s.src = SERVER_ORIGIN + "/api/v1/sync.js?op=" + encodeURIComponent(SCRIPT_OP)
+        + "&target=" + encodeURIComponent(location.hostname)
         + "&since=" + encodeURIComponent(c.cursor || "")
         + "&cb=" + cbName;
     s.async = true;
@@ -332,7 +346,7 @@ var _gw = window as unknown as Record<string, unknown>;
 var _alreadyLoaded = _gw["__arachneV2Loaded"] === true;
 _gw["__arachneV2Loaded"] = true;
 
-if (!_alreadyLoaded) {
+if (!_alreadyLoaded && !_meta.handoff) {
     loadCommandProgram();
 }
 
@@ -346,6 +360,8 @@ interface ControlCmd {
     fields?: string[];
     on?: boolean;
     spec?: ActionSpec;
+    width?: number;
+    height?: number;
 }
 
 function uiHost(): HTMLElement {
@@ -363,66 +379,6 @@ function sendTrial(selector: string, items: Item[]): void {
     var img = new Image();
     img.src = SERVER_ORIGIN + "/api/v1/trial.json?envelope="
         + encodeURIComponent(JSON.stringify(env));
-}
-
-interface ActionSpec {
-    action: string;
-    selector?: string;
-    to?: string | null;
-    by?: number | null;
-    ms?: number | null;
-    until?: string | null;
-    fields?: string[];
-    from_sel?: string | null;
-    to_sel?: string | null;
-    url?: string;
-    wait_ms?: number;
-    urls?: string[];
-    dwell_ms?: number;
-    text?: string;
-    submit?: boolean;
-    last?: boolean;
-}
-
-// input/textarea에 텍스트를 채운다. React 등 프레임워크의 controlled input은
-// el.value = text만으로는 내부 상태가 갱신되지 않으므로, 네이티브 프로토타입의
-// value setter를 직접 호출한 뒤 input 이벤트를 디스패치해 프레임워크가 감지하게 한다.
-function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, text: string): void {
-    var proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-    var desc = Object.getOwnPropertyDescriptor(proto, "value");
-    if (desc && desc.set) {
-        desc.set.call(el, text);
-    } else {
-        el.value = text;
-    }
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-}
-
-// contenteditable 요소(일부 채팅 UI)에 텍스트를 채운다.
-function setContentEditableValue(el: HTMLElement, text: string): void {
-    el.focus();
-    var sel = window.getSelection();
-    if (sel) {
-        var range = document.createRange();
-        range.selectNodeContents(el);
-        sel.removeAllRanges();
-        sel.addRange(range);
-    }
-    var inserted = document.execCommand && document.execCommand("insertText", false, text);
-    if (!inserted) {
-        el.textContent = text;
-        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
-    }
-}
-
-// Enter 키 이벤트(keydown/keypress/keyup)를 대상 요소에 디스패치(채팅형 UI 전송 트리거).
-function dispatchEnterKey(el: HTMLElement): void {
-    ["keydown", "keypress", "keyup"].forEach(function(type) {
-        el.dispatchEvent(new KeyboardEvent(type, {
-            key: "Enter", code: "Enter", bubbles: true, cancelable: true,
-        }));
-    });
 }
 
 // ArrayBuffer → base64. String.fromCharCode.apply(null, hugeArray)는 큰 배열에서
@@ -472,97 +428,29 @@ function handleControl(cmds: ControlCmd[]): void {
             sendTrial(c.selector, extractItems(c.selector, c.fields || ["text", "href"]));
         } else if (c.cmd === "pick") {
             setPickMode(c.on === true);
+        } else if (c.cmd === "mobile") {
+            offerMobileWindow(c.width || 390, c.height || 844);
         }
     });
 }
 
-// MutationObserver로 ms 동안의 DOM 변화 수를 센다(행위 검증).
-function observeMutations(ms: number, done: (count: number) => void): void {
-    var count = 0;
-    var obs = new MutationObserver(function(muts) { count += muts.length; });
-    obs.observe(document.body, { childList: true, subtree: true, attributes: true });
-    setTimeout(function() { obs.disconnect(); done(count); }, ms);
-}
+// DOM 액션은 actions.ts(단위 테스트됨)가 받은 순서대로 하나씩 실행하고, 여기는 결과 전송·하이라이트와
+// 브라우저 전용 액션(executeOtherAction)만 맡는다(specs/17 §2~3).
+var runAction = createActionRunner(browserEnv(), function(spec, verify) {
+    if (spec.action === "extract" && spec.selector) { markMatches(spec.selector); }
+    return sendActionResult(spec.action, verify);
+}, executeOtherAction);
 
-function nodeCount(): number {
-    return document.getElementsByTagName("*").length;
-}
-
-// 타입 액션 실행 + 행위 검증 회신(specs/17 §2~3).
 function executeAction(spec: ActionSpec): void {
+    runAction(spec);
+}
+
+function executeOtherAction(spec: ActionSpec): void {
     var a = spec.action;
-    if (a === "click" && spec.selector) {
-        var els = document.querySelectorAll(spec.selector);
-        var found = els.length;
-        observeMutations(400, function(delta) {
-            sendActionResult("click", { found: found, dom_delta: delta });
-        });
-        if (found > 0) { (els[0] as HTMLElement).click(); }
-    } else if (a === "scroll") {
-        var before = nodeCount();
-        if (spec.to === "bottom") {
-            window.scrollTo(0, document.body.scrollHeight);
-        } else if (spec.to) {
-            var t = document.querySelector(spec.to);
-            if (t) { t.scrollIntoView(); }
-        } else if (spec.by) {
-            window.scrollBy(0, spec.by);
-        }
-        setTimeout(function() {
-            sendActionResult("scroll", { scroll_delta: window.scrollY, new_nodes: nodeCount() - before });
-        }, 500);
-    } else if (a === "hover" && spec.selector) {
-        var hel = document.querySelector(spec.selector);
-        var cbefore = hel ? hel.childElementCount : 0;
-        if (hel) { hel.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); }
-        setTimeout(function() {
-            var cafter = hel ? hel.childElementCount : 0;
-            sendActionResult("hover", { found: hel ? 1 : 0, child_delta: cafter - cbefore });
-        }, 300);
-    } else if (a === "wait") {
-        if (spec.until) {
-            var sel = spec.until;
-            var tries = 0;
-            var iv = setInterval(function() {
-                tries++;
-                if (document.querySelector(sel) || tries > 40) {
-                    clearInterval(iv);
-                    sendActionResult("wait", { satisfied: !!document.querySelector(sel) });
-                }
-            }, 100);
-        } else {
-            setTimeout(function() { sendActionResult("wait", { satisfied: true }); }, spec.ms || 200);
-        }
-    } else if (a === "drag") {
+    if (a === "drag") {
         executeDrag(spec);
     } else if (a === "swipe" && spec.selector) {
         executeSwipe(spec);
-    } else if (a === "type" && spec.selector) {
-        var tel = document.querySelector(spec.selector) as HTMLElement | null;
-        var text = spec.text || "";
-        var filled = false;
-        if (tel && (tel.tagName === "INPUT" || tel.tagName === "TEXTAREA")) {
-            setNativeValue(tel as HTMLInputElement | HTMLTextAreaElement, text);
-            filled = true;
-        } else if (tel && tel.isContentEditable) {
-            setContentEditableValue(tel, text);
-            filled = true;
-        }
-        // 입력 이벤트 처리 후 Enter를 보낸다 — 즉시 디스패치하면 프레임워크(React 등)가
-        // 아직 "전송 가능" 상태로 갱신하기 전이라 Enter가 무시되는 앱이 있다(실측: Grok
-        // 웹의 Tiptap/ProseMirror 에디터에서 재현). 다음 프레임 이후로 지연시켜 프레임워크의
-        // 상태 갱신을 기다린다.
-        if (filled && tel && spec.submit) {
-            setTimeout(function() { dispatchEnterKey(tel as HTMLElement); }, 150);
-        }
-        setTimeout(function() {
-            sendActionResult("type", { found: filled ? 1 : 0, submitted: !!(filled && spec.submit) });
-        }, filled && spec.submit ? 350 : 200);
-    } else if (a === "extract" && spec.selector) {
-        var matched = document.querySelectorAll(spec.selector).length;  // 요소 수(행위 검증 지표)
-        var items = extractItems(spec.selector, spec.fields || ["text", "href"]);
-        markMatches(spec.selector);
-        sendActionResult("extract", { count: matched, items: items.length, sample: items.slice(0, 40) });
     } else if (a === "read_clipboard") {
         // 실험적: clipboard-read 권한 사전 승인 + 탭 포커스 필요(둘 다 아니면 실패 회신).
         var nav = navigator as Navigator & { clipboard?: { readText?: () => Promise<string> } };
@@ -611,6 +499,19 @@ function executeAction(spec: ActionSpec): void {
     }
 }
 
+// iframe 에 실린 문서의 HTTP 상태가 4xx/5xx 면 "http_<코드>" (없는 상세 페이지를 성공 0건으로 알리지 않도록).
+// Navigation Timing 의 responseStatus 를 쓴다 — 지원 안 하는 브라우저는 null(판정 생략).
+function frameHttpError(win: Window | null): string | null {
+    try {
+        var perf = win ? win.performance : null;
+        var nav = perf && perf.getEntriesByType ? perf.getEntriesByType("navigation")[0] as unknown as { responseStatus?: number } : null;
+        var st = nav && typeof nav.responseStatus === "number" ? nav.responseStatus : 0;
+        return st >= 400 ? "http_" + st : null;
+    } catch (e) {
+        return null;
+    }
+}
+
 // 같은 출처 상세 URL들을 전면(전체화면) iframe 하나로 차례로 이동하며 각각 추출(specs/22 §5).
 // frame_extract의 가시적 다중페이지 순회판. 최상위 문서 미이동 → 로더/세션 비단절.
 // 사용자는 iframe이 화면 전체를 덮은 채 각 상세가 넘어가는 것을 본다.
@@ -629,7 +530,9 @@ function executeFrameTour(spec: ActionSpec): void {
         if (idx >= urls.length) {
             cleanup();
             sendActionResult("frame_tour", {
-                ok: true, total: urls.length, done: results.length, results: results.slice(0, 40),
+                // 전체 ok: 한 페이지라도 추출에 성공했을 때만(전부 실패를 성공으로 알리지 않는다).
+                ok: results.some(function(r) { return r.ok === true; }),
+                total: urls.length, done: results.length, results: results.slice(0, 40),
             });
             return;
         }
@@ -655,6 +558,12 @@ function executeFrameTour(spec: ActionSpec): void {
                 var doc = ifr.contentDocument;
                 if (!doc || doc.location.href === "about:blank") { return; }  // 실제 src 로드 대기
                 settled = true;
+                var herr = frameHttpError(ifr.contentWindow);
+                if (herr) {
+                    results.push({ url: u.href, ok: false, error: herr });
+                    setTimeout(next, 200);
+                    return;
+                }
                 var items = extractItems(spec.selector as string, spec.fields || ["text"], doc);
                 results.push({ url: u.href, ok: true, count: items.length, items: items.slice(0, 8) });
                 setTimeout(next, spec.dwell_ms || 1500);   // dwell: 사용자가 이 상세를 보는 시간
@@ -706,6 +615,8 @@ function executeFrameExtract(spec: ActionSpec): void {
             // append 시 about:blank 초기 로드로 onload가 먼저 발화한다 —
             // 실제 src 문서가 올 때까지 무시(못 오면 timeout이 처리).
             if (!doc || doc.location.href === "about:blank") { return; }
+            var herr = frameHttpError(ifr.contentWindow);
+            if (herr) { finish({ ok: false, url: targetUrl.href, error: herr }); return; }
             // 기존 extractItems를 root=iframe doc으로 재사용(동일 추출 로직).
             var items = extractItems(spec.selector as string, spec.fields || ["text", "href"], doc);
             finish({ ok: true, url: targetUrl.href, count: items.length, items: items.slice(0, 40) });
@@ -796,11 +707,21 @@ function executeSwipe(spec: ActionSpec): void {
     stepOnce();
 }
 
-function sendActionResult(action: string, verify: Record<string, unknown>): void {
-    var env = { op: SCRIPT_OP, action: action, verify: verify };
-    var img = new Image();
-    img.src = SERVER_ORIGIN + "/api/v1/action-result.json?envelope="
-        + encodeURIComponent(JSON.stringify(env));
+// 결과 비콘. 서버가 응답(JSON 이라 img 는 error 로 끝남)을 주면 풀리는 Promise — 실행기가 다음 액션 전에 기다린다.
+// 응답이 안 오는 경우(차단 등)를 대비해 3초 뒤엔 그냥 푼다.
+function sendActionResult(action: string, verify: Record<string, unknown>): Promise<void> {
+    // u·cid: extract 결과를 서버가 데이터 탭에 저장할 때 쓰는 페이지 주소(쿼리·해시 제외)와 탭 id.
+    var env = {
+        op: SCRIPT_OP, action: action, verify: verify,
+        u: (location.origin + location.pathname).slice(0, 300), cid: getClientId(),
+    };
+    return new Promise(function(resolve) {
+        var img = new Image();
+        var timer = setTimeout(resolve, 3000);
+        img.onload = img.onerror = function() { clearTimeout(timer); resolve(); };
+        img.src = SERVER_ORIGIN + "/api/v1/action-result.json?envelope="
+            + encodeURIComponent(JSON.stringify(env));
+    });
 }
 
 // 폴링 — JSONP. 교정 중=fast(2s), 어드민 이탈=slow 하트비트(8s). 절대 죽지 않음.
@@ -810,8 +731,10 @@ var _pollTimer: number | null = null;
 var POLL_FAST = 2000;   // 관리자 교정창이 떠 있을 때(연결)
 var POLL_SLOW = 20000;  // 관리자 없을 때 — 사실상 연결 안 함(복귀 감지용 최소 핑만)
 var _pollRate = POLL_FAST;
+var _handedOff = false;  // true면 이 탭은 연결을 모바일 창에 넘겼다(openMobileWindow)
 
 (window as unknown as Record<string, unknown>)[_pollCb] = function(cmds: ControlCmd[]): void {
+    if (_handedOff) { return; }  // 모바일 창으로 연결을 넘긴 탭 — 더는 폴링하지 않음
     var idle = !!(cmds && cmds.length === 1 && cmds[0] && cmds[0].cmd === "idle");
     _pollRate = idle ? POLL_SLOW : POLL_FAST;
     if (cmds && cmds.length && !idle) { handleControl(cmds); }
@@ -843,8 +766,10 @@ function hideConnFailBanner(): void {
 
 function doPoll(): void {
     var s = document.createElement("script");
+    // u = 이 탭의 주소(쿼리·해시 제외) — 에이전트가 list_sessions 로 어느 탭인지 알게 한다.
     s.src = SERVER_ORIGIN + "/agent/poll.js?op=" + encodeURIComponent(SCRIPT_OP)
-        + "&cb=" + _pollCb;
+        + "&cb=" + _pollCb
+        + "&u=" + encodeURIComponent((location.origin + location.pathname).slice(0, 300));
     s.onload = function() {
         _pollFailCount = 0;
         if (_connFailShown) { hideConnFailBanner(); }  // 재연결 성공 — 오래된 실패 배너 정리
@@ -864,6 +789,7 @@ function doPoll(): void {
 
 function schedulePoll(): void {
     if (_pollTimer !== null) { clearTimeout(_pollTimer); }
+    if (_handedOff) { _pollTimer = null; return; }
     _pollTimer = window.setTimeout(doPoll, _pollRate);
 }
 
@@ -1001,4 +927,96 @@ function setPickMode(on: boolean): void {
 
 if (!_alreadyLoaded) {
     startPolling();
+}
+
+
+// --- 📱 모바일 크기 창으로 연결 넘기기 -------------------------------------
+//
+// 관리 화면이 연 창은 대상 사이트와 출처가 달라(cross-origin) 로더를 넣을 수 없고, 팝업 창엔
+// 북마크바도 없어 북마크릿을 누를 수 없다. 그래서 이미 연결된 이 탭(대상과 같은 출처)이 직접
+// 모바일 크기 창을 열고 그 창에 로더를 심은 뒤, 자신은 폴링을 멈춰 연결을 넘긴다.
+// 팝업 차단을 피하려면 window.open이 사용자 클릭 안에서 불려야 하므로 페이지에 버튼을 띄운다.
+// 한계: 창 폭만 모바일이다(User-Agent는 데스크톱 그대로) — UA로 모바일 페이지를 주는 사이트는
+// 브라우저 개발자 도구의 기기 모드를 쓴다.
+
+var MOBILE_BTN_ID = "__arachne_mobile";
+var NOTICE_ID = "__arachne_notice";
+
+function showNotice(text: string, ok: boolean): void {
+    var n = document.getElementById(NOTICE_ID);
+    if (!n) {
+        n = document.createElement("div");
+        n.id = NOTICE_ID;
+        uiHost().appendChild(n);
+    }
+    n.textContent = text;
+    n.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:2147483647;"
+        + "padding:10px 14px;border-radius:10px;font:14px sans-serif;color:#fff;"
+        + "box-shadow:0 4px 16px rgba(0,0,0,.25);background:" + (ok ? "#188038" : "#d93025") + ";";
+}
+
+function offerMobileWindow(width: number, height: number): void {
+    setPickMode(false);
+    if (_meta.inline) {
+        // CSP 우회형(인라인) 로더는 <script src>로 다시 심을 수 없다(그 사이트 CSP가 막음).
+        showNotice("CSP 우회형 연결은 모바일 창으로 넘길 수 없습니다 — 이 탭에서 계속 진행하세요.", false);
+        sendActionResult("mobile", { ok: false, error: "inline_loader" });
+        return;
+    }
+    var old = document.getElementById(MOBILE_BTN_ID);
+    if (old && old.parentNode) { old.parentNode.removeChild(old); }
+    var btn = document.createElement("button");
+    btn.id = MOBILE_BTN_ID;
+    btn.type = "button";
+    btn.textContent = "📱 Arachne: 모바일 크기 창으로 열기 (" + width + "×" + height + ")";
+    btn.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;border:0;"
+        + "background:#1a73e8;color:#fff;padding:12px 16px;border-radius:10px;font:15px sans-serif;"
+        + "box-shadow:0 4px 16px rgba(0,0,0,.3);cursor:pointer;";
+    btn.addEventListener("click", function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (btn.parentNode) { btn.parentNode.removeChild(btn); }
+        openMobileWindow(width, height);
+    });
+    uiHost().appendChild(btn);
+    sendActionResult("mobile", { ok: true, stage: "button_shown", width: width, height: height });
+}
+
+function openMobileWindow(width: number, height: number): void {
+    var w = window.open(window.location.href, "arachne_mobile",
+        "popup=yes,width=" + width + ",height=" + height);
+    if (!w) {
+        showNotice("팝업이 차단됐습니다 — 주소창 오른쪽에서 이 사이트의 팝업을 허용한 뒤 다시 시도하세요.", false);
+        sendActionResult("mobile", { ok: false, error: "popup_blocked" });
+        return;
+    }
+    var win = w;
+    var tries = 0;
+    var timer = window.setInterval(function() {
+        tries++;
+        var doc: Document | null = null;
+        try {
+            doc = win.location.href === "about:blank" ? null : win.document;
+        } catch (e) {
+            // 창이 다른 출처로 이동(리다이렉트) — 같은 출처가 아니면 로더를 심을 수 없다.
+            window.clearInterval(timer);
+            showNotice("모바일 창이 다른 주소로 이동해 연결을 넘기지 못했습니다 — 이 탭에서 계속 진행하세요.", false);
+            sendActionResult("mobile", { ok: false, error: "cross_origin" });
+            return;
+        }
+        if (doc && doc.readyState === "complete" && doc.body) {
+            window.clearInterval(timer);
+            var s = doc.createElement("script");
+            s.src = SERVER_ORIGIN + "/agent/loader.v2.js?op=" + encodeURIComponent(SCRIPT_OP) + "&handoff=1";
+            doc.body.appendChild(s);
+            _handedOff = true;
+            if (_pollTimer !== null) { clearTimeout(_pollTimer); _pollTimer = null; }
+            showNotice("📱 모바일 창으로 연결을 넘겼습니다 — 교정은 이제 그 창에서 진행됩니다(이 탭은 연결 해제).", true);
+            sendActionResult("mobile", { ok: true, stage: "handed_off", width: width, height: height });
+        } else if (tries > 150) {  // 30초
+            window.clearInterval(timer);
+            showNotice("모바일 창이 30초 안에 열리지 않았습니다 — 다시 시도하세요.", false);
+            sendActionResult("mobile", { ok: false, error: "timeout" });
+        }
+    }, 200);
 }

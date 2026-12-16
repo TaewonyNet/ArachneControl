@@ -7,9 +7,25 @@ P1 보안(specs/08 §5, D-auth-token)으로 **관리 인증이 기본 ON**(자�
 안 된다(secure-by-default 우회 금지). 인증 검증 테스트는 자신이 `DISABLE_AUTH=False`로 켜서
 secure-by-default를 직접 증명한다.
 """
+from pathlib import Path
+
 import pytest
 
 from arachne.config import settings
+
+# 디렉터리 = 크기(docs/TESTING.md). 파일을 옮기면 크기도 따라 바뀐다 — 손으로 마커를 달지 않는다.
+_SIZE_BY_DIR = {"unit": "small", "integration": "medium", "e2e": "large"}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """각 테스트에 크기 마커를 붙인다(tests/<dir>/ 기준). 셋 밖의 위치는 수집 오류로 막는다."""
+    root = Path(__file__).parent
+    for item in items:
+        layer = Path(item.path).relative_to(root).parts[0]
+        size = _SIZE_BY_DIR.get(layer)
+        if size is None:
+            raise pytest.UsageError(f"{item.nodeid}: 테스트는 tests/unit·integration·e2e 중 한 곳에 둔다")
+        item.add_marker(size)
 
 
 @pytest.fixture(scope="session", autouse=True)

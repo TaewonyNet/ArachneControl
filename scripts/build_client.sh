@@ -15,23 +15,30 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-echo "[build] 1/4  commands.d.ts 재생성..."
+echo "[build] 1/6  commands.d.ts 재생성..."
 uv run python "${SCRIPT_DIR}/gen_dts.py"
 
-echo "[build] 2/4  commands.d.ts → ts/ 디렉터리 복사..."
+echo "[build] 2/6  commands.d.ts → ts/ 디렉터리 복사..."
 cp "${ROOT_DIR}/docs/generated/commands.d.ts" \
    "${ROOT_DIR}/src/arachne/client/ts/commands.d.ts"
 
-echo "[build] 3/4  bun build loader.ts → loader.v2.js (ES2017, ESM)..."
+echo "[build] 3/6  bun build loader.ts → loader.v2.js (ES2017, ESM)..."
 bun build "${ROOT_DIR}/src/arachne/client/ts/loader.ts" \
     --outfile "${ROOT_DIR}/src/arachne/client/loader.v2.js" \
     --target browser \
     --format esm
 
-echo "[build] 4/4  bun build loader.ts → loader.v2.iife.js (ES2017, IIFE)..."
+echo "[build] 4/6  bun build loader.ts → loader.v2.iife.js (ES2017, IIFE)..."
 bun build "${ROOT_DIR}/src/arachne/client/ts/loader.ts" \
     --outfile "${ROOT_DIR}/src/arachne/client/loader.v2.iife.js" \
     --target browser \
     --format iife
 
-echo "[build] 완료: src/arachne/client/loader.v2.js · loader.v2.iife.js"
+echo "[build] 5/6  관리 UI 액션 타입 생성(Pydantic → ui/ts/actions.gen.d.ts)..."
+uv run python "${SCRIPT_DIR}/gen_ui_types.py"
+
+echo "[build] 6/6  관리 UI tsc → ui/schema.js · ui/app.js (스크립트 모드, 칸 정의는 엄격 검사)..."
+bun x tsc -p "${ROOT_DIR}/src/arachne/ui/ts/tsconfig.json"
+bun x tsc -p "${ROOT_DIR}/src/arachne/ui/ts/tsconfig.app.json"
+
+echo "[build] 완료: src/arachne/client/loader.v2.js · loader.v2.iife.js · src/arachne/ui/schema.js · app.js"

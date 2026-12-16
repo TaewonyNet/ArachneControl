@@ -2,6 +2,7 @@
 
 **책임:** 유닛 + 통합/E2E를 결정적으로 돌리는 픽스처·관례. **이음새(worker) 검증을 보장.**
 **해소:** 리뷰 D1·D2·D8·A5. 기여 방침은 `CONTRIBUTING.md`.
+**표준:** 크기(small/medium/large)·층 선택·예산·이름 규칙의 정본은 [`docs/TESTING.md`](../TESTING.md). 이 문서는 하네스 계약(lifespan·D1 함정·GT 매핑)만 다룬다 — 어긋나면 TESTING.md를 따른다.
 
 > ★ 핵심 결함(D1): 현 통합테스트가 `ASGITransport(app=app)`만 써서 **lifespan 미기동 → worker 미동작 → 가짜green**. 본 스펙이 이를 금지·교정한다.
 
@@ -10,15 +11,14 @@
 ## 디렉터리
 ```
 tests/
-├─ conftest.py              # 공통 픽스처(임시DB·TARGETS·lifespan)
-├─ unit/                    # 부품(GT-store, GT-queue, GT-config, GT-1 일부)
-├─ integration/             # 합류(GT-2,3,loss,seed,status)
-├─ e2e/                     # Playwright(GT-E2E, GT-real)
-└─ fixtures/
-    ├─ real_page.html
-    ├─ nate_rank_list.html  # m.news.nate.com/rank/list 1회 캡처
-    └─ nate_article.html
+├─ conftest.py              # 디렉터리→크기 마커 자동 부착 + 세션 기본(DISABLE_AUTH·DISABLE_TUNNEL=True)
+├─ unit/                    # small — 메모리만(GT-queue, GT-mcp-unit, GT-export, GT-blob-store …)
+├─ integration/             # medium — TestClient·임시 SQLite(GT-1,2,3,loss,seed, GT-store-pg …)
+└─ e2e/                     # large — 실제 uvicorn + 헤드리스 크롬(GT-E2E, GT-E2E-v2; live=GT-real)
+    ├─ conftest.py          # 서버·브라우저 픽스처
+    └─ fixtures/            # nate_rank.html(캡처) · carousel.html · frame_detail.html · *_site.py(CSP·로그인 픽스처 사이트)
 ```
+- 세 디렉터리 밖에 테스트를 두면 `tests/conftest.py`가 수집 오류로 막는다(`docs/TESTING.md §1`).
 
 ## ★ lifespan 기동 픽스처 (D-test-lifespan, 필수)
 통합/E2E는 **반드시 lifespan을 띄워** worker가 돌게 한다:
@@ -49,9 +49,12 @@ with TestClient(app) as c:           # ← lifespan 기동(worker 동작)
 - 임시 DB: `settings.DB_URL = sqlite:///<tmp>.db`, 테스트 전후 `.db/.db-wal/.db-shm` 정리.
 - `TARGETS`: 테스트용 등록(example.com + 캡처 nate). 실타겟은 별도(아래).
 
-## 마커
-- `@pytest.mark.live` : 실타겟(m.nate.com) 실제 수집. **CI 기본 skip**, 사람 승인 시 `-m live`로만 실행(`specs/08`).
-- `@pytest.mark.e2e` : Playwright 필요.
+## 마커 (`pyproject.toml [tool.pytest.ini_options]`)
+- `addopts = "-m 'not live' --strict-markers --dist loadfile"` — 등록 안 된 마커는 오류. 게이트는 `pytest -n auto --dist loadfile`(pytest-xdist, 파일 단위 병렬)로 돈다 → 테스트 파일끼리 상태(고정 파일명·포트·전역 설정)를 공유하지 않는다.
+- `small`/`medium`/`large` : 크기. `tests/conftest.py`가 디렉터리로 **자동** 부착(손으로 달지 않음). 빠른 확인 `uv run pytest -m small`.
+- `@pytest.mark.live` : 실타겟(m.nate.com) 실제 수집. **기본 제외**(addopts), 사람 승인 시 `-m live`로만 실행(`specs/08`).
+- `@pytest.mark.postgres` : PostgreSQL 백엔드 필요 — 미충족 시 자동 skip(`test_postgres_repo.py`).
+- `e2e` : 등록만 돼 있고 현재 쓰는 테스트 없음(크기는 `large`로 구분).
 
 ## GT-id 라벨 규약 (verify 게이트 추적성)
 - 테스트 함수명 또는 도크스트링에 GT-id 명시: `def test_..._GT_seed():` 또는 `"""GT-seed: ..."""`.
@@ -61,17 +64,17 @@ with TestClient(app) as c:           # ← lifespan 기동(worker 동작)
 | GT | 의미 | 붙일 테스트(정본) |
 |---|---|---|
 | GT-1 | payload 발행(command) | `test_api.py::test_command_api_registered_target` |
-| GT-2 | 수집 수신·멱등 | `test_api.py::test_collection_flow_and_query` (또는 store upsert 멱등) |
-| GT-3 | 2단계(action↔script) 일치·조회 | 2-stage 수집 후 stage별 일치 단언 테스트 |
-| GT-loss | write-ahead 무손실 | `test_api.py` write-ahead 적재 테스트 |
+| GT-2 | 수집 수신·멱등 | `tests/integration/test_store.py::test_sqlite_repository_lifecycle`(store upsert 멱등) |
+| GT-3 | 2단계(action↔script) 일치·조회 | `test_api.py::test_collection_two_stage_GT3` |
+| GT-loss | write-ahead 무손실 | `test_api.py::test_collection_flow_and_query` |
 | GT-seed | worker→stored 이음새 | `test_gt_seed.py` |
 | GT-loader/register/correlate | 식별 | `test_identity.py` 해당 |
 | GT-E2E | 브라우저 풀 사이클 | `tests/e2e/test_e2e_cycle.py` |
-> GT-3 정본이 없으면 2-stage 일치 테스트를 신설해 붙인다(가짜 라벨 금지).
+> 전체 GT 목록은 `scripts/units.json`의 `golden_tests`. 게이트는 각 id가 `tests/**/test_*.py`에 라벨로 있는지 + 강단언 테스트에 매핑됐는지(`check_gt_mapping`) 검사한다.
 
 ## swipe 액션 테스트(D8)
-- 픽스처(jsdom/정적 HTML): `swipe`는 `scroll`과 동등 처리로 검증.
-- 실브라우저(Playwright): 터치 스와이프(`page.touchscreen`/마우스 드래그)로 1-50위 로드 확인.
+- 단위(bun + happy-dom): `src/arachne/client/ts/actions.test.ts`가 DOM 액션을 검증.
+- 실브라우저: `tests/e2e/test_e2e_calibrate.py::test_calib_swipe_sliding_list_GT_action` — 가로 슬라이딩 리스트를 넘김(`scroll_delta>0`).
 
 ## Negative
 - ❌ lifespan 없이 합류 단언 ❌ `assert True`/항상통과 ❌ 외부 네트워크 의존(`live` 제외) ❌ 테스트 간 DB 누수.

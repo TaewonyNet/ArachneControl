@@ -152,6 +152,7 @@ async def test_received_at_is_server_time_GT_sync():
     assert r1.status == "received"
     assert r1.collected_at == client_t, "클라 수집 시각이 보존돼야"
     assert r1.received_at > client_t, "received_at은 서버 현재 시각이어야(클라 시각 아님)"
+    assert r1.processed_at is None, "아직 저장 전(received)인데 processed_at 이 찍힘"
     recv_first = r1.received_at
 
     await asyncio.sleep(0.01)
@@ -178,13 +179,40 @@ def test_sync_jsonp_endpoint_GT_sync():
         assert r_put.status_code == 202
 
         # 정상 콜백명
-        r = client.get(f"/api/v1/sync.js?op={op}&cb=myCb")
+        r = client.get(f"/api/v1/sync.js?op={op}&target=jsonp.example.com&cb=myCb")
         assert r.status_code == 200
         assert "application/javascript" in r.headers["content-type"]
         assert r.text.startswith("myCb("), "JSONP 콜백 래핑 안 됨"
         assert '"count": 1' in r.text or '"count":1' in r.text
 
         # 악의적 콜백명 → 기본값으로 격하(JS 주입 차단)
-        r_bad = client.get(f"/api/v1/sync.js?op={op}&cb=alert(1)//")
+        r_bad = client.get(f"/api/v1/sync.js?op={op}&target=jsonp.example.com&cb=alert(1)//")
         assert r_bad.status_code == 200
         assert r_bad.text.startswith("arachneSync("), "콜백명 새니타이즈 실패"
+
+
+def _put(client, env) -> None:
+    r = client.put("/api/v1/collect", json={
+        "task_id": str(env.task_id), "stage": env.stage, "target": env.target,
+        "collected_at": env.collected_at.isoformat(), "payload": env.payload,
+        "client_meta": env.client_meta.model_dump(), "op_id": env.op_id, "client_id": env.client_id,
+    })
+    assert r.status_code == 202
+
+
+def test_sync_jsonp_scoped_to_requesting_site_GT_sync():
+    """GT-sync: sync.js 는 요청한 페이지의 사이트(별칭 포함) 데이터만 준다 — 로더가 그 페이지의
+    localStorage 에 쌓으므로, 다른 사이트에서 모은 데이터가 이 사이트에 넘어가면 안 된다."""
+    with TestClient(app) as client:
+        op = "op_sync_scope"
+        _put(client, _envelope("scope-a.example.com", op, datetime.now(timezone.utc), {"site": "a"}))
+        _put(client, _envelope("scope-b.example.com", op, datetime.now(timezone.utc), {"site": "b"}))
+
+        a = client.get(f"/api/v1/sync.js?op={op}&target=scope-a.example.com&cb=cb").text
+        assert '"site": "a"' in a and '"site": "b"' not in a
+
+        unknown = client.get(f"/api/v1/sync.js?op={op}&target=never-seen.example.com&cb=cb").text
+        assert '"count": 0' in unknown
+
+        assert client.get(f"/api/v1/sync.js?op={op}&cb=cb").status_code == 422  # target 필수
+

@@ -83,12 +83,6 @@ OnClickCmd.model_rebuild()
 DefineButtonCmd.model_rebuild()
 
 
-class _CommandParser(BaseModel):
-    """parse_command()용 내부 래퍼."""
-
-    root: Command = Field(discriminator="cmd")  # type: ignore[assignment]
-
-
 def parse_command(data: dict[str, Any]) -> (
     CollectCmd | BeaconCmd | OnClickCmd | DefineButtonCmd | SyncCmd | SetCmd | ScriptCmd
 ):

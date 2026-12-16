@@ -22,8 +22,12 @@ uv run python scripts/verify.py      # ★ 완료 게이트(이 한 줄 exit 0 =
 uv run pytest -q                     # 테스트(라이브 제외)
 uv run ruff check src tests          # 린트
 uv run mypy src                      # 타입
-bun test src/arachne/client/ts       # 클라 JS 단위테스트(loader.ts 수정 시)
+bun install --frozen-lockfile         # JS 개발 의존성(happy-dom·typescript, 최초 1회)
+bun test src/arachne/client/ts src/arachne/ui/ts   # JS 단위테스트(로더 DOM 액션·UI 칸 정의·핸들러 이름)
+uv run pytest tests/e2e/test_e2e_tutorial.py   # 튜토리얼 1·2부를 실제 화면으로 따라가기
 ```
+
+> 테스트를 어느 층에 얼마나 쓰는지는 **[`docs/TESTING.md`](docs/TESTING.md)** 규격을 따른다(`uv run pytest -m small` = 빠른 확인).
 
 > 시스템 `python`/`pip`/`pytest` 직접 호출 금지(버전 드리프트). 항상 `uv run …`.
 
@@ -38,7 +42,7 @@ bun test src/arachne/client/ts       # 클라 JS 단위테스트(loader.ts 수�
 ## 게이트 원칙 (거짓-green 차단)
 
 완료 판정은 **오직 `scripts/verify.py` exit 0**으로만 합니다. 게이트는 모듈 실재·Golden Test
-라벨 추적성·강한 단언·보안 사실검사(인증/CORS/HMAC/MCP)·생성물 신선도를 AST로 검사합니다.
+라벨 추적성·강한 단언·보안 사실검사(인증/HMAC/토큰 비유출/MCP)·생성물 신선도·large 테스트 예산(≤25)을 검사합니다.
 새 기능에는 Golden Test(`GT-*` 라벨)를 동반해 주세요.
 
 ## 버전 규약
@@ -51,7 +55,7 @@ bun test src/arachne/client/ts       # 클라 JS 단위테스트(loader.ts 수�
 - **시크릿·실데이터 금지**: 관리 토큰, 사내 호스트/IP, 실제 수집 데이터, 개인정보를 커밋에 넣지 마세요. CI 시크릿 스캔이 1차로 막지만 책임은 작성자에게 있습니다.
 - **실타겟 수집은 게이트 밖**: 실 공개 사이트 수집은 `@pytest.mark.live`(수동 승인 트리거)로만. robots/ToS 준수 책임은 운영자(`docs/specs/08_security_legal.md`).
 - 테스트는 합성 픽스처로 작성하세요(실데이터 골든은 저장소에 포함하지 않습니다).
-- `loader.ts`(클라 인터프리터)를 바꾸면 `bash scripts/build_client.sh`로 `loader.v2.js`를 재빌드해 커밋(빌드 신선도 게이트가 검사).
+- `loader.ts`(클라 인터프리터)나 관리 UI(`src/arachne/ui/ts/`)·`domain/actions.py` 를 바꾸면 `bash scripts/build_client.sh`로 `loader.v2.js`·`loader.v2.iife.js`·`ui/schema.js`·`ui/app.js`·`ui/ts/actions.gen.d.ts` 를 재빌드해 커밋(빌드 신선도 게이트가 검사).
 
 ## 라이선스
 

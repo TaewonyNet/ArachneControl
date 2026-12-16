@@ -58,11 +58,24 @@ def test_frame_same_origin_extract_GT_frame_same_origin(
             "action": "frame_extract", "url": detail, "selector": ".item", "fields": ["text"],
             "wait_ms": 6000}, timeout=5)
         sess = _wait_result(api_base, op)
+        # 없는 상세 페이지(404)는 "성공 0건"이 아니라 실패로 알린다.
+        missing = _origin(fixture_url) + "/no_such_detail.html"
+        httpx.post(f"{api_base}/agent/action?op={op}", json={
+            "action": "frame_extract", "url": missing, "selector": ".item", "fields": ["text"],
+            "wait_ms": 6000}, timeout=5)
+        deadline = time.monotonic() + 16
+        miss: dict = {}
+        while time.monotonic() < deadline:
+            miss = httpx.get(f"{api_base}/agent/session?op={op}", timeout=5).json().get("last_result", {}).get("verify") or {}
+            if miss.get("url") == missing:
+                break
+            time.sleep(0.4)
 
     verify = sess.get("last_result", {}).get("verify")
     assert verify is not None, "frame_extract 결과 미회신"
     assert verify["ok"] is True, f"same-origin 추출 실패: {verify}"
     assert verify["count"] == 3, f"상세 .item 3건 추출이어야. 실측={verify.get('count')}"
+    assert miss.get("ok") is False and miss.get("error") == "http_404", f"404 페이지를 실패로 알려야: {miss}"
 
 
 def test_frame_cross_origin_client_block_GT_frame_cross_origin_block(

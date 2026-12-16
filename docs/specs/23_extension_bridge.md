@@ -39,7 +39,7 @@
   재사용한다. `script`/`eval` 노출 금지 원칙(`D-script-optin`)도 동일하게 유지.
 - **자동 대량 배포·Chrome 웹스토어 게시가 목표가 아니다.** 1차는 "unpacked extension"(개발자
   모드 로컬 로드) 개인 사용 도구. 스토어 게시는 리뷰 정책(원격 코드 실행형 확장 제한 등) 별도 검토 필요.
-- **봇 회피·대량 스크래핑은 여전히 비목표**(`specs/18` §0·`specs/22` §0과 동일 원칙). 통신 채널이
+- **봇 회피·대량 스크래핑은 여전히 비목표**(`specs/18` §0·`specs/22` §1과 동일 원칙). 통신 채널이
   넓어진다고 대상 사이트의 ToS·robots 판단 기준이 바뀌지 않는다 — 오히려 CSP를 이 정도로
   엄격히 건 사이트(github·twitter·paypal급)일수록 자동화 탐지·계정 정지 집행도 공격적이므로,
   실사용 전 그 사이트의 ToS를 반드시 별도 확인한다.
@@ -108,8 +108,10 @@ B는 특정 반복 대상 사이트에 한해 옵션으로 병행) 확정 필요
 
 - `dom_utils.ts`: `genSelector`·`extractItems`(img_loaded 포함)·`parseScriptSrc`·`swipeVector` — 순수
   DOM 로직, 실행 컨텍스트와 무관하게 동일하게 동작.
-- `executeAction`의 action 분기(`click`/`scroll`/`hover`/`wait`/`drag`/`swipe`/`type`/`extract`/
-  `read_clipboard`/`fetch_image`/`frame_extract`/`frame_tour`) — DOM 조작 자체는 컨텍스트 무관.
+- `dom_utils.ts`의 `summarizePage`(`observe`), `actions.ts`의 `runCoreAction`(click·scroll·hover·wait·type·extract·observe)·
+  `createActionRunner`(순차 실행기) — 이미 `loader.ts`에서 떼어 낸 순수 모듈.
+- `executeAction`의 나머지 action 분기(`drag`/`swipe`/`read_clipboard`/`fetch_image`/`frame_extract`/`frame_tour`) —
+  DOM 조작 자체는 컨텍스트 무관.
 
 **교체가 필요한 부분(통신 계층만)**:
 

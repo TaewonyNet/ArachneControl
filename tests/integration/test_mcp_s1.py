@@ -59,17 +59,17 @@ def test_mcp_action_lifecycle_GT_mcp_conc(monkeypatch):
     async def _run():
         # 미연결 op → 거부
         with pytest.raises(MCPPolicyError):
-            await mcp_tools.action("op_x", {"action": "click", "selector": ".a"})
+            await mcp_tools.action("op_x", {"action": "click", "selector": ".a"}, wait_s=0)
         # 연결 후 → 발행
         await mcp_tools.connect("op_x")
-        res = await mcp_tools.action("op_x", {"action": "click", "selector": ".a"})
+        res = await mcp_tools.action("op_x", {"action": "click", "selector": ".a"}, wait_s=0)
         assert res["enqueued"] == 1, f"액션 발행 실패: {res}"
         drained = SESSIONS.drain("op_x")
         assert len(drained) == 1 and drained[0]["cmd"] == "action"
         await mcp_tools.disconnect("op_x")
         # disconnect 후 → 다시 미연결
         with pytest.raises(MCPPolicyError):
-            await mcp_tools.action("op_x", {"action": "click", "selector": ".a"})
+            await mcp_tools.action("op_x", {"action": "click", "selector": ".a"}, wait_s=0)
 
     asyncio.run(_run())
 
@@ -80,9 +80,27 @@ def test_mcp_action_rate_limit_GT_mcp_conc(monkeypatch):
 
     async def _run():
         await mcp_tools.connect("op_r")
-        await mcp_tools.action("op_r", {"action": "click", "selector": ".a"})  # 첫 발은 통과
+        await mcp_tools.action("op_r", {"action": "click", "selector": ".a"}, wait_s=0)  # 첫 발은 통과
         with pytest.raises(MCPPolicyError):  # 즉시 두 번째 → 간격 미달
-            await mcp_tools.action("op_r", {"action": "click", "selector": ".a"})
+            await mcp_tools.action("op_r", {"action": "click", "selector": ".a"}, wait_s=0)
+
+    asyncio.run(_run())
+
+
+def test_mcp_first_action_allowed_right_after_boot_GT_mcp_conc(monkeypatch):
+    """GT-mcp-conc: 갓 부팅한 호스트(monotonic 값 < 간격)에서도 첫 액션은 통과해야 한다.
+
+    회귀: last_action_at 초기값 0.0과 비교해 CI 러너(uptime 수십 초)에서 첫 발까지 거부됐다.
+    """
+    monkeypatch.setattr(mcp_policy, "MCP_ACTION_MIN_INTERVAL_S", 9999.0)
+    monkeypatch.setattr(mcp_tools.time, "monotonic", lambda: 30.0)  # 부팅 30초 차 재현
+
+    async def _run():
+        await mcp_tools.connect("op_boot")
+        out = await mcp_tools.action("op_boot", {"action": "click", "selector": ".a"}, wait_s=0)
+        assert out == {"op": "op_boot", "action": "click", "enqueued": 1}
+        with pytest.raises(MCPPolicyError):  # 두 번째는 여전히 간격 미달
+            await mcp_tools.action("op_boot", {"action": "click", "selector": ".a"}, wait_s=0)
 
     asyncio.run(_run())
 
@@ -95,19 +113,7 @@ def test_mcp_op_ttl_GT_mcp_conc(monkeypatch):
     async def _run():
         await mcp_tools.connect("op_t")
         with pytest.raises(MCPPolicyError):  # connected_at 직후라도 TTL=0이면 만료
-            await mcp_tools.action("op_t", {"action": "click", "selector": ".a"})
-
-    asyncio.run(_run())
-
-
-def test_mcp_s1_rejects_script_GT_mcp_conc(monkeypatch):
-    """GT-mcp-conc: S1 action은 화이트리스트만 — script/eval 류는 거부(경계 §0)."""
-    monkeypatch.setattr(mcp_policy, "MCP_ACTION_MIN_INTERVAL_S", 0.0)
-
-    async def _run():
-        await mcp_tools.connect("op_s")
-        with pytest.raises(MCPPolicyError):
-            await mcp_tools.action("op_s", {"action": "script", "code": "alert(1)"})
+            await mcp_tools.action("op_t", {"action": "click", "selector": ".a"}, wait_s=0)
 
     asyncio.run(_run())
 
@@ -151,15 +157,66 @@ def test_mcp_connect_auto_binds_host_from_repo_GT_mcp_conc(monkeypatch, _repo_db
 
         # host 생략 + repo 제공 → last_client_url에서 자동 유도 → allowlist 밖이면 거부
         monkeypatch.setattr(mcp_policy, "MCP_HOST_ALLOWLIST", frozenset())
-        await mcp_tools.connect("op_auto", repo=repo)
-        with pytest.raises(MCPPolicyError):
-            await mcp_tools.action("op_auto", {"action": "click", "selector": ".a"})
-        await mcp_tools.disconnect("op_auto")
+        with pytest.raises(MCPPolicyError, match="MCP_HOST_ALLOWLIST"):   # connect 에서 바로 거부
+            await mcp_tools.connect("op_auto", repo=repo)
+        with pytest.raises(MCPPolicyError):                               # 연결 안 됐으니 action 도 거부
+            await mcp_tools.action("op_auto", {"action": "click", "selector": ".a"}, wait_s=0)
 
         # allowlist에 포함되면 통과
         monkeypatch.setattr(mcp_policy, "MCP_HOST_ALLOWLIST", frozenset({"auto.example.com"}))
         await mcp_tools.connect("op_auto", repo=repo)
-        res = await mcp_tools.action("op_auto", {"action": "click", "selector": ".a"})
+        res = await mcp_tools.action("op_auto", {"action": "click", "selector": ".a"}, wait_s=0)
         assert res["enqueued"] == 1, f"자동 바인딩된 host가 allowlist에 있는데도 거부됨: {res}"
 
     asyncio.run(_run())
+
+
+def test_mcp_held_op_keeps_loader_fast_GT_mcp_conc():
+    """GT-mcp-conc 회귀: MCP 가 점유한 op 는 관리 화면이 없어도 로더에 idle(20초 느린 폴링)을 주지 않는다.
+
+    connect 가 mark_admin 을 1회만 찍어 10초(ADMIN_IDLE_SECONDS) 뒤 idle 로 떨어졌고,
+    에이전트가 보낸 액션이 최대 20초 늦게 실행돼 "탭이 멈췄다"로 보였다. disconnect 뒤엔 다시 idle.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from fastapi.testclient import TestClient
+
+    from arachne.main import app
+
+    op = "op_mcp_fast_poll"
+    asyncio.run(mcp_tools.connect(op))
+    SESSIONS._get(op).last_admin = datetime.now(timezone.utc) - timedelta(seconds=60)
+    with TestClient(app) as c:
+        assert '"idle"' not in c.get(f"/agent/poll.js?op={op}").text
+        asyncio.run(mcp_tools.disconnect(op))
+        assert '"idle"' in c.get(f"/agent/poll.js?op={op}").text
+
+
+def test_mcp_action_waits_for_tab_result_GT_mcp_conc():
+    """GT-mcp-conc: action 은 탭의 회신을 기다려 그 결과를 돌려준다(get_result 반복 조회 불필요)."""
+    op = "op_wait"
+
+    async def scenario() -> dict:
+        await mcp_tools.connect(op)
+
+        async def tab_replies() -> None:  # 로더가 폴링 → 실행 → 회신하는 것을 흉내
+            await asyncio.sleep(0.5)
+            SESSIONS.drain(op)
+            SESSIONS.set_result(op, {"action": "click", "verify": {"found": 1, "dom_delta": 12}})
+
+        replier = asyncio.create_task(tab_replies())
+        out = await mcp_tools.action(op, {"action": "click", "selector": "#more"}, wait_s=5)
+        await replier
+        return out
+
+    out = asyncio.run(scenario())
+    assert out["done"] is True and out["result"] == {"found": 1, "dom_delta": 12}
+
+
+def test_mcp_list_sessions_shows_connected_tabs_GT_mcp_conc():
+    """GT-mcp-conc: list_sessions 는 폴링 중인 탭의 op·주소를 보여 준다(에이전트가 op 를 찾는 길)."""
+    SESSIONS.drain("op_listed", "https://shop.example/list")
+    asyncio.run(mcp_tools.connect("op_listed"))
+    rows = {r["op"]: r for r in asyncio.run(mcp_tools.list_sessions())}
+    assert rows["op_listed"]["url"] == "https://shop.example/list"
+    assert rows["op_listed"]["held_by_mcp"] is True

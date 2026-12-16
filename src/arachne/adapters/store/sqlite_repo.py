@@ -75,6 +75,9 @@ class SqliteCollectionRepository(ICollectionRepository):
         op_id = getattr(envelope, "op_id", None)
         client_id = getattr(envelope, "client_id", None)
 
+        # processed_at = 저장(stored) 완료 시각. 아직 received(write-ahead)면 비워 둔다.
+        processed_str = now_str if status == "stored" else None
+
         def _sync_upsert(conn: sqlite3.Connection) -> None:
             # site_id 자동 해석(hostname=target → 불투명 인덱스). 호스트 변경에도 불변.
             site_id = _resolve_site_sync(conn, target)
@@ -91,8 +94,9 @@ class SqliteCollectionRepository(ICollectionRepository):
                     processed_at = excluded.processed_at,
                     op_id = excluded.op_id,
                     client_id = excluded.client_id
+                WHERE collections.op_id IS excluded.op_id  -- 다른 op 의 제출로 덮어쓰기·가로채기 금지
             """
-            conn.execute(query, (task_id_str, stage, target, payload_str, client_meta_str, status, collected_at_str, now_str, now_str, op_id, client_id, site_id))
+            conn.execute(query, (task_id_str, stage, target, payload_str, client_meta_str, status, collected_at_str, now_str, processed_str, op_id, client_id, site_id))
             conn.commit()
 
         async with get_db_session_ctx(self.db_url) as conn:
@@ -433,25 +437,24 @@ class SqliteCollectionRepository(ICollectionRepository):
             return await loop.run_in_executor(None, _run, conn)
 
     async def list_collections(
-        self, op_id: str | None = None, limit: int = 50
+        self, op_id: str | None = None, limit: int = 50, *, target: str | None = None
     ) -> list[dict[str, Any]]:
-        """최근 수집 데이터 목록(WebUI 데이터 확인). op_id 지정 시 해당 주체만."""
+        """최근 수집 데이터 목록(WebUI 데이터 확인·내보내기). op_id·target 지정 시 그것만."""
         loop = asyncio.get_running_loop()
+        sql = ("SELECT task_id, stage, target, site_id, op_id, status, payload, collected_at, received_at "
+               "FROM collections WHERE 1 = 1")
+        params: list[Any] = []
+        if op_id:
+            sql += " AND op_id = ?"
+            params.append(op_id)
+        if target:
+            sql += " AND target = ?"
+            params.append(target)
+        sql += " ORDER BY received_at DESC LIMIT ?"
+        params.append(limit)
 
         def _run(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-            cols = ("task_id, stage, target, site_id, op_id, status, payload, "
-                    "collected_at, received_at")
-            if op_id:
-                rows = conn.execute(
-                    f"SELECT {cols} FROM collections WHERE op_id = ? "
-                    "ORDER BY received_at DESC LIMIT ?",
-                    (op_id, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    f"SELECT {cols} FROM collections ORDER BY received_at DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
+            rows = conn.execute(sql, params).fetchall()
             out: list[dict[str, Any]] = []
             for r in rows:
                 out.append({
@@ -807,28 +810,28 @@ class SqliteCollectionRepository(ICollectionRepository):
             return await loop.run_in_executor(None, _run, conn)
 
     async def sync_delta(
-        self, op_id: str, since: str | None = None
+        self, op_id: str, since: str | None = None, *, site_id: str | None = None
     ) -> list[dict[str, Any]]:
         """op_id 의 since(ISO) 이후 수집 델타를 site_id 별로 반환(specs/16 §7).
 
-        서버=정본. cursor(since) 이후 stored 레코드만 → 클라가 localStorage 누적.
+        서버=정본. cursor(since) 이후 레코드(received·stored 모두) → 클라가 localStorage 누적.
+        status 로 거르지 않는다: 커서가 received_at 이라, 아직 received 인 행을 건너뛰면 그 뒤 행으로 커서가
+        넘어간 다음 stored 가 되어도 다시는 내려가지 않는다(영구 누락). received 도 내용은 완전한 수집분이다.
+        site_id 를 주면 그 사이트 것만(sync.js 는 요청 페이지의 사이트로 항상 좁힌다).
         """
         loop = asyncio.get_running_loop()
+        sql = "SELECT site_id, target, stage, payload, received_at FROM collections WHERE op_id = ?"
+        params: list[Any] = [op_id]
+        if since:
+            sql += " AND received_at > ?"
+            params.append(since)
+        if site_id:
+            sql += " AND site_id = ?"
+            params.append(site_id)
+        sql += " ORDER BY received_at ASC"
 
         def _run(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-            if since:
-                rows = conn.execute(
-                    "SELECT site_id, target, stage, payload, received_at "
-                    "FROM collections WHERE op_id = ? AND received_at > ? "
-                    "ORDER BY received_at ASC",
-                    (op_id, since),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT site_id, target, stage, payload, received_at "
-                    "FROM collections WHERE op_id = ? ORDER BY received_at ASC",
-                    (op_id,),
-                ).fetchall()
+            rows = conn.execute(sql, params).fetchall()
             out: list[dict[str, Any]] = []
             for r in rows:
                 out.append({

@@ -1,19 +1,21 @@
 # 30. Store — 영속화 어댑터 (SQLite)
 
 **책임:** 수집 봉투를 멱등·무손실로 적재하고 stage별 조회·통계를 제공한다.
-**모듈:** `src/arachne/adapters/store/{db.py, sqlite_repo.py}` · 인터페이스 `domain/interfaces.py:ICollectionRepository`
+**모듈:** `src/arachne/adapters/store/{db.py, sqlite_repo.py, postgres_repo.py}` · 인터페이스 `domain/interfaces.py:ICollectionRepository`(핵심 3메서드만 — 나머지 메서드는 두 구현이 같은 시그니처로 제공, `api/deps.py:CollectionRepo` 유니언으로 mypy 검증)
 
 ---
 
 ## 인터페이스 Contract
 ```python
 class ICollectionRepository(ABC):
-    async def upsert(self, envelope: CollectionEnvelope, status: str) -> None: ...
-    async def get(self, task_id: str) -> list[CollectionRecord]: ...   # ★ read model(status 포함)
-    async def stats(self) -> dict[str, int]: ...
+    async def upsert(self, envelope: CollectionEnvelope, status: str = "stored") -> None: ...
+    async def get(self, task_id: UUID | str, stage: str | None = None) -> list[CollectionRecord]: ...   # ★ read model(status 포함)
+    async def stats(self) -> dict[str, Any]: ...
 ```
 - ★ `get`은 **`CollectionRecord`**(envelope + `status`·`received_at`·`processed_at`)를 반환한다(`00_ARCHITECTURE §4.2`, D-readmodel). 조회 API의 status 노출 근거. `orphan` 필드는 폐기됐다(D-taskid — task_id는 1회성·미영속, orphan 판정 없음).
-- `upsert(status="stored")` 시 `processed_at` 기록.
+- `upsert`는 `status="stored"`일 때만 `processed_at`을 현재 시각으로 기록하고, `received`(write-ahead)면 NULL 로 둔다. `received_at`은 최초 INSERT 값 유지.
+- **충돌 갱신은 같은 op만(v1.4, 감사 M3):** `ON CONFLICT(task_id, stage) DO UPDATE … WHERE collections.op_id IS excluded.op_id`(PG: `IS NOT DISTINCT FROM`) — 다른 op의 제출은 조용히 무시(덮어쓰기·소유 가로채기 금지, `specs/08 §7`).
+- `site_id`는 upsert 시 `target` 호스트로 자동 해석(`_resolve_site_sync`, `specs/16 §5`).
 
 ## 스키마 (collections)
 | 컬럼 | 타입 | 비고 |
@@ -24,14 +26,18 @@ class ICollectionRepository(ABC):
 | task_id | TEXT | 사이클(action↔script 매개) |
 | stage | TEXT | "action"\|"script" |
 | target | TEXT | |
+| site_id | TEXT | 불투명 사이트 인덱스(`specs/16 §5`) — 마이그레이션 추가 컬럼 |
 | payload | TEXT(JSON) | 원본 불변 |
 | client_meta | TEXT(JSON) | |
-| status | TEXT | received\|stored\|failed |
-| received_at | TEXT | |
+| status | TEXT | received\|stored(\|failed — 스키마상 값일 뿐, 현재 코드가 쓰지 않음) |
+| collected_at | TEXT | 클라 수집 시각(마이그레이션 추가 컬럼) |
+| received_at | TEXT | 서버 수신 시각(권위·동기화 커서) |
 | processed_at | TEXT NULL | stored 시각 |
 | — | — | **UNIQUE(task_id, stage)** |
 
-인덱스: `(op_id)`, `(client_id)`, `(task_id)`, `(target)`.
+인덱스(현재): `idx_collections_op(op_id)`, `idx_collections_received(received_at)` + UNIQUE`(task_id, stage)`. (`client_id`·`target` 인덱스는 없음.)
+
+그 밖의 테이블: `sites`·`site_hosts`(`specs/16 §5`), `trials`, `recipes`(`specs/17 §5`), `targets`(런타임 사이트 등록), `tasks`.
 
 ## 스키마 (operators) — 주체 토큰 (`specs/15`)
 | 컬럼 | 타입 | 비고 |
@@ -50,7 +56,8 @@ class ICollectionRepository(ABC):
 | seen_count | INTEGER | 재방문 횟수 |
 
 > 지문 컬럼 없음 — 통합은 op_id 토큰이 담당.
-레포 메서드: `issue_operator(label) -> op_id`, `upsert_client(op_id, client_id, meta) -> ClientProfile`, `get_client(client_id)`, `profile_by_op(op_id) -> {domains, count, ...}`.
+레포 메서드: `issue_operator(label) -> op_id`, `upsert_client(op_id, client_id, meta) -> ClientProfile`, `get_client(client_id)`, `profile_by_op(op_id) -> {op_id, domains, collection_count, first_seen, last_seen}`.
+수집 조회: `list_collections(op_id=None, limit=50, *, target=None)`(WebUI 데이터 탭·내보내기, `received_at` 내림차순), `sync_delta(op_id, since=None, *, site_id=None)`(`sync.js`는 요청 페이지의 site_id로 항상 좁힌다, `received_at` 오름차순; status로 거르지 않음 — 커서가 `received_at`이라 received 행을 건너뛰면 커서가 그 뒤로 넘어간 다음 stored 가 되어도 다시 내려가지 않아 영구 누락된다), `delete_collection(task_id, stage)`, `purge_older_than(days)`, `reprocess_received()`, `last_client_url(op_id)`.
 
 ## 동시성·무손실 (NFR 신뢰성)
 - **WAL 모드** + `synchronous=NORMAL`. `journal_mode=WAL`은 DB 파일 전역 영속 설정이므로 **`init_db` 1회**로 충분(매 연결 재설정 불필요).
@@ -61,7 +68,7 @@ class ICollectionRepository(ABC):
 
 ## 에러 정책
 - DB 오류는 삼키지 않고 상위로 전파(API가 500+errors 처리).
-- 손상 행/JSON 파싱 실패는 로깅 후 해당 레코드 skip하지 말고 `failed` 표시(데이터 추적 유지).
+- 손상 행/JSON 파싱 실패는 로깅 후 해당 레코드 skip하지 말고 `failed` 표시(데이터 추적 유지). *미구현* — 현재 `failed`를 쓰는 코드 경로가 없다(워커 적재 3회 실패도 `received` 유지, `specs/40`).
 
 ## Negative (하지 말 것)
 - ❌ payload 가공·정규화 후 저장(원본 불변 — 재처리 가능성 보존).
@@ -106,6 +113,6 @@ class ICollectionRepository(ABC):
   마커로 배제하지 않고 런타임에 판단).
 
 ## Golden Test 매핑
-- **GT-store**(≡`GT-2`) : upsert→get 라운드트립, (task_id,stage) 멱등(2회 upsert→1건), stats 카운트.
+- **GT-store**(≡`GT-2`, `tests/integration/test_store.py`) : upsert→get 라운드트립, (task_id,stage) 멱등(2회 upsert→1건), stats 카운트.
 - **GT-store-pg** : 위와 동일 계약을 PostgreSQL 백엔드로 재검증(§ 위 참조).
-> 테스트에 `GT-store`(또는 GT-2 연계)·`GT-store-pg` 명시.
+> 테스트 라벨은 `GT-2`(units.json에 `GT-store`는 없음)·`GT-store-pg`.

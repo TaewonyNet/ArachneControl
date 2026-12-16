@@ -6,6 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+# 최소 권한 — 어떤 잡도 저장소에 쓰지 않는다.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   gate:
     name: gate (py${{ matrix.python-version }})
@@ -13,20 +21,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11"]
+        # 하한(requires-python)과 최신 안정판.
+        python-version: ["3.10", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
-      - name: Install bun (client JS unit tests)
+      # 체크인된 loader.v2*.js 는 bun 산출물이라 bun 버전이 바뀌면 바이트가 달라진다
+      # (게이트의 빌드 신선도 검사). 버전은 .bun-version 한 곳에서 고정한다.
+      - name: Install bun (client build + JS unit tests)
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
 
       - name: Sync dependencies
-        run: uv sync --python ${{ matrix.python-version }}
+        run: uv sync --all-extras --python ${{ matrix.python-version }}
 
       - name: Install Playwright Chromium (E2E)
         run: uv run playwright install --with-deps chromium
@@ -35,14 +50,60 @@ jobs:
         run: uv run python scripts/verify.py
         # 실타겟(live) 테스트는 pyproject addopts(-m 'not live')로 자동 제외 — CI는 합성 픽스처만.
 
+  install:
+    # README 의 설치 명령을 3개 OS 에서 그대로 돌린다(설치기 → 설치본 기동 → MCP 인증 확인).
+    name: install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      # 이 커밋의 설치기를 받게 한다(포크 PR 이면 포크 저장소).
+      ARACHNE_SETUP_URL: https://raw.githubusercontent.com/${{ github.event.pull_request.head.repo.full_name || github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/install/arachne_setup.py
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+
+      - name: setup.sh (macOS·Linux one-liner path)
+        if: runner.os != 'Windows'
+        run: bash install/setup.sh --source . --no-claude --port 8123
+
+      - name: setup.ps1 (Windows one-liner path)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:ARACHNE_SETUP_ARGS = "--source . --no-claude --port 8123"
+          ./install/setup.ps1
+
+      - name: Add uv tool bin to PATH
+        shell: bash
+        run: uv tool dir --bin >> "$GITHUB_PATH"
+
+      - name: Smoke (serve · /status · MCP 401/200)
+        shell: bash
+        run: |
+          arachne --version
+          arachne info
+          python scripts/install_smoke.py --port 8123
+
+      - name: Uninstall
+        shell: bash
+        run: uv run --no-project install/arachne_setup.py uninstall --purge
+
   secret-scan:
     name: secret & PII scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

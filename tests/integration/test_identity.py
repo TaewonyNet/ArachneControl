@@ -62,6 +62,25 @@ def test_gt_loader_registered_op():
         assert resp_loader.status_code == 200  # GT-loader: 200 확인
         assert "application/javascript" in resp_loader.headers["content-type"]
         assert op_id in resp_loader.text or "op_" in resp_loader.text
+        # 로더의 서버 주소는 요청 origin 이어야 한다(하드코딩 localhost:8000 회귀 방지)
+        assert "http://testserver" in resp_loader.text
+        assert "localhost:8000" not in resp_loader.text
+
+
+def test_gt_loader_v2_static_and_commands_for_target(monkeypatch):
+    """GT-loader: loader.v2.js 는 op 를 본문에 넣지 않고(클라가 src 에서 읽음), commands.js 는 등록 타겟에
+    collect 커맨드를 _aaq 로 발행한다(미등록 타겟은 test_calibrate GT-rule)."""
+    from arachne.config import settings
+
+    monkeypatch.setattr(settings, "TARGETS", {"127.0.0.1": {
+        "version": 1, "script": "return 1;",
+        "collect": {"selector": "li a[href*=\"/view/\"]", "fields": ["text", "href"]}}})
+    with TestClient(app) as client:
+        v2 = client.get("/agent/loader.v2.js?op=op_TEMPLATEPROBE")
+        assert v2.status_code == 200 and "application/javascript" in v2.headers["content-type"]
+        assert "dispatchCommand" in v2.text and "op_TEMPLATEPROBE" not in v2.text
+        cmds = client.get("/agent/commands.js?op=op_x&target=127.0.0.1").text
+        assert "window._aaq.push(" in cmds and '"collect"' in cmds and "/view/" in cmds
 
 
 def test_gt_loader_unregistered_op():
@@ -191,3 +210,14 @@ def test_gt_profile_unregistered_op_returns_404():
     with TestClient(app) as client:
         resp = client.get("/agent/profile?op=op_does_not_exist_xyz123")
         assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("bad", ["x');alert(1);//", "<img src=x>", 'a"b', "", "a b"])
+def test_register_rejects_unsafe_op_id_GT_register(bad):
+    """공개 register 의 op_id 는 관리 UI 에 그려진다 — 따옴표·꺾쇠 등은 저장 전에 거절(XSS 재료 차단)."""
+    from fastapi.testclient import TestClient
+    from arachne.main import app
+
+    with TestClient(app) as client:
+        r = client.post("/agent/register", json={"op_id": bad, "client_id": "c_1"})
+        assert r.status_code == 422

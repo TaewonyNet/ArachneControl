@@ -262,16 +262,39 @@ def check_endpoint_auth(manifest: dict) -> None:
         record(PASS, "엔드포인트 인증 가드", f"mutating 라우트 모두 보호/화이트리스트(public={len(public)})")
 
 
+def check_ui_fresh() -> None:
+    """관리 UI 산출물이 원본과 같은가 — (1) actions.gen.d.ts 가 지금 Pydantic 모델의 생성 결과와 같고,
+    (2) 체크인된 ui/schema.js·app.js 가 지금 ts 를 tsc 로 낸 결과와 같은가. 다르면 scripts/build_client.sh."""
+    import tempfile
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import gen_ui_types  # noqa: E402  (scripts/ — 게이트 전용 import)
+
+    gen = SRC / "ui" / "ts" / "actions.gen.d.ts"
+    ok_types = gen.exists() and gen.read_text(encoding="utf-8") == gen_ui_types.gen()
+    record(PASS if ok_types else FAIL, "UI 액션 타입(생성) 신선도",
+           "domain/actions.py 와 일치" if ok_types else "다름 — scripts/build_client.sh 로 재생성")
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = subprocess.run(["bun", "x", "tsc", "-p", "src/arachne/ui/ts/tsconfig.app.json", "--outDir", tmp],
+                              cwd=ROOT, capture_output=True, text=True)
+        if proc.returncode != 0:
+            record(FAIL, "UI 스크립트(tsc) 빌드", proc.stdout[-800:] + proc.stderr[-400:])
+            return
+        stale = [n for n in ("schema.js", "app.js")
+                 if (Path(tmp) / n).read_bytes() != (SRC / "ui" / n).read_bytes()]
+    record(FAIL if stale else PASS, "UI 스크립트 빌드 신선도",
+           ("재빌드 필요: " + ", ".join(stale)) if stale else "ui/schema.js·app.js = tsc 결과")
+
+
 def check_ui_token_persist() -> None:
     """향후 검증(specs/17 §6): WebUI는 ADMIN_TOKEN을 localStorage에 영속해 재방문 시
     복원·자동 첨부해야 한다(외부 노출 시 1회 입력). URL `?token=`만 읽고 끝나는 휘발성
     구현으로의 회귀를 적발한다. 토큰 운반은 컨트롤러(WebUI)에만 — 북마크릿/로더엔 금지."""
-    admin = SRC / "api" / "v1" / "admin.py"
-    if not admin.exists():
-        record(FAIL, "WebUI 토큰 영속", "api/v1/admin.py 부재")
+    app_ts = SRC / "ui" / "ts" / "app.ts"
+    if not app_ts.exists():
+        record(FAIL, "WebUI 토큰 영속", "ui/ts/app.ts 부재")
         return
-    text = admin.read_text(encoding="utf-8", errors="ignore")
-    needed = ["arachne_admin_token", "localStorage", "withTok"]
+    text = app_ts.read_text(encoding="utf-8", errors="ignore")
+    needed = ["arachne_admin_token", "localStorage", "tokHeaders", "X-Admin-Token"]
     missing = [n for n in needed if n not in text]
     if missing:
         record(FAIL, "WebUI 토큰 영속", "누락: " + ", ".join(missing))
@@ -280,7 +303,11 @@ def check_ui_token_persist() -> None:
     if "setItem" not in text or "getItem" not in text:
         record(FAIL, "WebUI 토큰 영속", "setItem/getItem 양방향 미충족")
         return
-    record(PASS, "WebUI 토큰 영속", "localStorage 저장·복원 + withTok 첨부")
+    # 토큰은 헤더로만 — 주소(?token=)에 실으면 접근 로그·브라우저 기록에 남는다(감사 L2)
+    if "'token=' +" in text or '"token=" +' in text:
+        record(FAIL, "WebUI 토큰 영속", "토큰을 주소(?token=)에 붙이는 코드가 있음 — 헤더로만 보낼 것")
+        return
+    record(PASS, "WebUI 토큰 영속", "localStorage 저장·복원 + X-Admin-Token 헤더 첨부")
 
 
 def check_auth_secure_default() -> None:
@@ -387,10 +414,35 @@ def check_mcp_allowlist_enforced() -> None:
         (n.id if isinstance(n, ast.Name) else n.attr)
         for n in ast.walk(run_fn) if isinstance(n, (ast.Name, ast.Attribute))
     }
-    if {"MCP_HOST_ALLOWLIST", "host_allowed"} & refs:
+    # _host_ok(설정 목록을 더하는 얇은 래퍼)는 그 본문이 host_allowed 를 부를 때만 인정한다.
+    wrapper = next(
+        (n for n in ast.walk(tree)
+         if isinstance(n, ast.FunctionDef) and n.name == "_host_ok"),
+        None,
+    )
+    wrapper_ok = wrapper is not None and any(
+        isinstance(n, ast.Name) and n.id == "host_allowed" for n in ast.walk(wrapper)
+    )
+    if {"MCP_HOST_ALLOWLIST", "host_allowed"} & refs or ("_host_ok" in refs and wrapper_ok):
         record(PASS, "MCP allowlist 강제", "run_recipe가 allowlist 검사 경유")
     else:
         record(FAIL, "MCP allowlist 강제", "run_recipe가 allowlist 미참조(우회 경로)")
+
+
+LARGE_TEST_BUDGET = 25  # docs/TESTING.md §3 — large(e2e, live 제외) 상한
+
+
+def check_large_test_budget() -> None:
+    """docs/TESTING.md §3: e2e(브라우저) 테스트 수 상한. 넘으면 아래층으로 내릴 것부터 찾는다."""
+    n = 0
+    for p in (TESTS / "e2e").glob("test_*.py"):
+        if "live" in p.name:
+            continue
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        n += sum(1 for node in tree.body
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"))
+    ok = n <= LARGE_TEST_BUDGET
+    record(PASS if ok else FAIL, "large 테스트 예산", f"{n}/{LARGE_TEST_BUDGET} (docs/TESTING.md)")
 
 
 def check_mcp_no_script() -> None:
@@ -508,16 +560,30 @@ def main() -> int:
     check_ui_token_persist()            # WebUI ADMIN_TOKEN localStorage 영속(specs/17 §6)
     check_token_not_in_client()         # 토큰을 북마크릿/로더에 미임베드(specs/17 §6 Negative)
     check_mcp_allowlist_enforced()      # MCP run_recipe host allowlist 강제(specs/18 S0)
+    check_large_test_budget()           # e2e 테스트 수 상한(docs/TESTING.md)
     check_mcp_no_script()               # MCP 표면 script/eval 미노출(specs/18 경계)
     check_mcp_concurrency_guard()       # MCP S1 동시성·rate·TTL 가드(specs/18 §7.1)
     check_no_asgitransport_stored_fakegreen()  # ASGITransport+stored 가짜green 적발(D1, specs/07)
 
     # (4) 실제 실행 — 거짓 green 차단 (pytest/ruff/mypy)
-    run("pytest", ["pytest", "-q"])
+    # 파일 단위 병렬(pytest-xdist): 같은 파일은 한 워커에 — 파일별 모듈 픽스처(서버·고정 DB 파일)를 공유하므로.
+    run("pytest", ["pytest", "-q", "-n", "auto", "--dist", "loadfile"])
     run("ruff", ["ruff", "check", "src", "tests"])
     run("mypy", ["mypy", "src"])
-    # (4b) JS 순수 로직 단위테스트 — loader(genSelector 등) + UI(buildStep) (bun test, dev/CI)
-    run_external("bun test(JS 단위)", ["bun", "test", "src/arachne/client/ts"],
+    # (4b) JS — 개발 의존성(happy-dom·typescript, bun.lock 고정) → 로더 타입 검사 → 단위테스트
+    #      (genSelector·buildStep + DOM 액션을 실제 튜토리얼 상점에서). bun 없으면 skip.
+    if run_external("bun install(JS 개발 의존성)", ["bun", "install", "--frozen-lockfile"],
+                    skip_if_missing=True) and shutil.which("bun"):
+        # loader.ts 가 import 하는 commands.d.ts 는 생성물이라 ts/ 에선 gitignore — 체크인 원본을 놓는다
+        # (build_client.sh 2단계와 같음). 새로 받은 저장소(CI)에서도 tsc 가 돌게.
+        shutil.copyfile(ROOT / "docs" / "generated" / "commands.d.ts", SRC / "client" / "ts" / "commands.d.ts")
+        run_external("tsc(로더 타입 검사)",
+                     ["bun", "x", "tsc", "-p", "src/arachne/client/ts/tsconfig.json"])
+        # 관리 UI: 칸 정의는 엄격 검사(서버 Pydantic 에서 생성한 타입과 대조), 앱은 기본 검사.
+        run_external("tsc(UI 칸 정의 — 서버 모델 대조)",
+                     ["bun", "x", "tsc", "-p", "src/arachne/ui/ts/tsconfig.json"])
+        check_ui_fresh()
+    run_external("bun test(JS 단위)", ["bun", "test", "src/arachne/client/ts", "src/arachne/ui/ts"],
                  skip_if_missing=True)
 
     # 요약

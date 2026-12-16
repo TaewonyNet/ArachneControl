@@ -4,6 +4,13 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 from typing_extensions import Literal
 from typing import Optional
+from typing_extensions import Annotated
+from pydantic import StringConstraints
+
+# 공개(무인증) API로 들어와 관리 UI에 그려지는 식별자(op_id·client_id·task_id)의 허용 문자.
+# 따옴표·꺾쇠·공백을 막아 저장형 XSS의 재료가 되지 않게 한다(UI 이스케이프와 이중 방어).
+SAFE_ID_PATTERN = r"^[A-Za-z0-9_.:\-]{1,128}$"
+SafeId = Annotated[str, StringConstraints(pattern=SAFE_ID_PATTERN)]
 
 
 def _ensure_utc(v: Any) -> Any:
@@ -35,7 +42,7 @@ class ClientProfile(BaseModel):
 
 
 class TaskPayload(BaseModel):
-    task_id: UUID | str = Field(
+    task_id: UUID | SafeId = Field(
         ..., description="Unique identifier for the task"
     )
     target: str = Field(..., description="The target hostname or domain")
@@ -71,8 +78,8 @@ class CollectionEnvelope(BaseModel):
     client_meta: ClientMeta = Field(
         ..., description="Client environment metadata (URL, User Agent)"
     )
-    op_id: str = Field(..., description="Operator token (주체 귀속, 필수)")
-    client_id: str = Field(..., description="도메인별 익명 세션 식별자 (필수)")
+    op_id: SafeId = Field(..., description="Operator token (주체 귀속, 필수)")
+    client_id: SafeId = Field(..., description="도메인별 익명 세션 식별자 (필수)")
 
     _normalize_collected_at = field_validator("collected_at", mode="before")(_ensure_utc)
 

@@ -1,0 +1,15 @@
+{
+  "//": "관리 UI 앱 — 기본 검사(엄격 아님: 원래 타입 없는 DOM 코드). schema.ts 는 tsconfig.json 에서 엄격 검사. 이 설정이 ../schema.js·../app.js 를 낸다.",
+  "compilerOptions": {
+    "target": "es2017",
+    "lib": ["es2017", "dom", "dom.iterable"],
+    "strict": false,
+    "noImplicitAny": false,
+    "alwaysStrict": true,
+    "outDir": "..",
+    "types": [],
+    "skipLibCheck": true,
+    "newLine": "lf"
+  },
+  "files": ["schema.ts", "app.ts"]
+}

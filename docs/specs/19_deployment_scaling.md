@@ -56,14 +56,14 @@
 
 ## 5. 버전 단일화 (드리프트 제거)
 
-- `/status`의 version은 **`VERSION` 파일을 읽어** 노출(하드코딩 금지). `_read_version`(`specs/06`)
-  단일 헬퍼. `pyproject` version도 `VERSION`과 정합(단일 진실원 = `VERSION` 파일, 값 자체는
+- `/status`·`/metrics`·FastAPI `version`은 **`VERSION` 파일을 읽어** 노출(하드코딩 금지). `arachne/__init__.py:_detect_version()`(→ `__version__`, `specs/06`)
+  단일 헬퍼(설치본은 패키지 메타데이터로 폴백). `pyproject` version도 `VERSION`과 정합(단일 진실원 = `VERSION` 파일, 값 자체는
   릴리스마다 바뀌므로 여기 하드코딩하지 않는다 — 현재값은 루트 `VERSION` 파일 참조).
 
 ## 6. 공개 URL 접근 한계
 
 - **PNA(Private Network Access) 제약:** 브라우저는 공개 페이지(https)에서 로컬호스트(http)로의 서브리소스 로드를 차단한다.
-  실 공개 사이트 수집 시 **공개 URL이 필수**이며, 기본 동작은 `cloudflared` try-tunnel 자동 시도이다.
+  실 공개 사이트 수집 시 **공개 URL이 필수**다. 터널은 **기본 OFF** — `PUBLIC_URL`(고정 도메인, 권장) 또는 `ENABLE_TUNNEL=1`(cloudflared 임시 quick tunnel, opt-in).
 - **try-tunnel URL은 재시작마다 변경**: 고정 URL이 필요한 경우 `PUBLIC_URL` 환경변수로 사용자 지정 도메인을 설정한다.
 - 상세 계약: `specs/21_tunnel.md`.
 
@@ -73,5 +73,5 @@
 - ❌ 공개 사이트 수집 시 cloudflared/`PUBLIC_URL` 없이 localhost URL로 북마크릿 배포 (PNA 차단).
 
 ## Golden Test 매핑
-- **GT-version**(향후): `FastAPI().version == VERSION 파일`(드리프트 차단).
-- **GT-limits-doc**(향후): README/`/status`에 단일노드 한계 문구·`workers` 경고 노출.
+- **GT-version**(향후, 미등록): `FastAPI().version == VERSION 파일`(드리프트 차단).
+- **GT-limits-doc**(향후, 미등록): README/`/status`에 단일노드 한계 문구·`workers` 경고 노출.

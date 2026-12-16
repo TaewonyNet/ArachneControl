@@ -20,13 +20,12 @@
   "script": "return { title: document.querySelector('h1')?.innerText }",
   "actions": [{"type": "scroll", "args": {"to": "bottom"}}, {"type": "click", "selector": "#more"}],
   "collect_endpoint": "/api/v1/collect",
-  "ttl_seconds": 300,
-  "sig": null
+  "ttl_seconds": 300
 }
 ```
 - `task_id`: 매 요청 새 uuid4.
 - `script`/`actions`/`version`: `settings.TARGETS[target]`에서 조회(`docs/specs/50` 타겟 등록).
-- `sig`: **1차 항상 `null`**(서명 유보). 필드만 선점.
+- ~~`sig`~~: **제거됨**(D-hmac-drop, `specs/08 §6`) — 응답에 키 자체가 없다.
 
 ### GET `/agent/payload.js?target=<host>` (CSP 우회)
 **성공 200**, `Content-Type: application/javascript`:
@@ -49,9 +48,9 @@ _aaq.push({ "task_id": "...", "target": "example.com", ... });   // 동일 TaskP
 ## Negative (하지 말 것)
 - ❌ 미등록 타겟에 임의 스크립트 발행(화이트리스트 우회) 금지.
 - ❌ `script`를 서버가 실행 금지(클라이언트 컨텍스트 전용).
-- ❌ `sig`에 실제 서명 채우기(1차 유보, null 고정).
+- ❌ 검증 없는 `sig` 필드 부활(D-hmac-drop — 무결성이 필요하면 서명·검증·테스트가 있는 실기능으로).
 
 ## Golden Test 매핑
-- **GT-1** 발행: 등록 타겟 → 200 + 필수필드(task_id·script·actions·collect_endpoint), `sig is null`. 미등록 → 404. target 누락 → 422.
-- **GT-1b** CSP변형: `/agent/payload.js` → 200 + `application/javascript` + `_aaq.push(` 포함.
+- **GT-1** 발행: 등록 타겟 → 200 + 필수필드(task_id·script·actions·collect_endpoint·`ttl_seconds=300`), `sig` 키 부재. 미등록 → 404. target 누락 → 422.(`tests/integration/test_api.py::test_command_api_registered_target` 외 2건)
+- **GT-1b** *(라벨 없음 — `test_api.py::test_command_api_csp_js_fallback`이 검증)* CSP변형: `/agent/payload.js` → 200 + `application/javascript` + `_aaq.push(` 포함.
 > 테스트 함수/도크에 `GT-1` 문자열 명시(추적성, verify 게이트가 검사).

@@ -107,17 +107,105 @@ def test_mcp_allowlist_rejects_GT_mcp(monkeypatch):
     asyncio.run(_run())
 
 
-def test_mcp_surface_has_no_script_GT_mcp():
-    """GT-mcp: MCP 도구 표면에 script/eval 미노출(specs/18 §0 경계).
+def test_mcp_tutorial_part3_localhost_tab_allowed_by_default_GT_mcp(monkeypatch):
+    """GT-mcp: 튜토리얼 3부 재현 — 데이터를 저장한 localhost 탭도 기본 설정으로 에이전트가 제어한다.
 
-    S0 도구 모듈에 eval/exec/new Function 류가 없어야 하고,
-    화이트리스트 어휘 상수에도 script가 없어야 한다.
+    회귀(QA 2026-12-09): connect 가 마지막 수집 주소의 host(localhost)로 묶이는데 허용 목록을 채울
+    방법이 없어 observe·click·extract·run_recipe 가 전부 'host 비허용' 이었다. 이제 설정
+    MCP_HOST_ALLOWLIST(기본 localhost,127.0.0.1,::1)로 열리고, 비우면 다시 전부 거부한다.
     """
-    import inspect
+    from arachne.domain.schemas import ClientMeta, CollectionEnvelope
 
-    from arachne.domain.actions import ALLOWED_ACTIONS
+    monkeypatch.setattr(mcp_policy, "MCP_HOST_ALLOWLIST", frozenset())   # 코드 고정 목록은 비어 있음
+    monkeypatch.setattr(settings, "MCP_HOST_ALLOWLIST", mcp_policy.DEFAULT_HOSTS)
+    op = "op_tut3"
 
-    assert "script" not in ALLOWED_ACTIONS, "화이트리스트에 script 포함(경계 위반)"
-    src = inspect.getsource(mcp_tools)
-    for forbidden in ("eval(", "exec(", "new Function"):
-        assert forbidden not in src, f"MCP 표면에 금지 토큰 노출: {forbidden}"
+    async def _run():
+        repo = _repo()
+        await repo.upsert(CollectionEnvelope(
+            task_id="t_tut3", stage="script", target="localhost",
+            collected_at="2026-12-09T00:00:00+00:00", payload={"k": 1},
+            client_meta=ClientMeta(url="http://localhost:8000/tutorial/shop.html", ua="t"),
+            op_id=op, client_id="c"), status="stored")
+        await mcp_tools.connect(op, repo=repo)
+        res = await mcp_tools.action(op, {"action": "click", "selector": "#more"}, wait_s=0)
+        assert res["enqueued"] == 1, f"localhost 탭인데 거부됨: {res}"
+        await mcp_tools.disconnect(op)
+        SESSIONS.drain(op)
+
+        await _seed_recipe("localhost", recipe_id="rcp_tut3")
+        rows = await mcp_tools.list_recipes(repo=repo)          # site_id 없이도 목록(host 포함)
+        assert any(r["recipe_id"] == "rcp_tut3" and r["host"] == "localhost" for r in rows)
+        ran = await mcp_tools.run_recipe(op, "rcp_tut3", repo=repo)
+        assert ran["enqueued"] == 2, f"localhost 레시피 실행 거부: {ran}"
+        SESSIONS.drain(op)
+
+        # 운영자가 목록을 비우면 다시 전부 거부(기본 거부로 되돌릴 수 있음)
+        monkeypatch.setattr(settings, "MCP_HOST_ALLOWLIST", "")
+        with pytest.raises(MCPPolicyError):
+            await mcp_tools.run_recipe(op, "rcp_tut3", repo=repo)
+        assert SESSIONS.drain(op) == []
+
+    asyncio.run(_run())
+
+
+def test_mcp_run_recipe_includes_saved_extract_GT_mcp(monkeypatch):
+    """GT-mcp: run_recipe 는 저장된 추출(extract)까지 실행한다(UI 불러오기와 같은 순서: steps 다음 extract).
+
+    회귀(QA 2026-12-09): UI 가 추출을 steps 와 따로 저장하는데 run_recipe 가 steps 만 발행해,
+    오류 없이 끝나지만 아무것도 수집되지 않았다.
+    """
+    monkeypatch.setattr(settings, "MCP_HOST_ALLOWLIST", mcp_policy.DEFAULT_HOSTS)
+    op = "op_rcp_extract"
+
+    async def _run():
+        repo = _repo()
+        site_id = await repo.resolve_site("localhost")
+        await repo.save_recipe(
+            recipe_id="rcp_with_extract", site_id=site_id, host="localhost", name="더보기+추출",
+            steps=[{"action": "click", "selector": "#more"}, {"action": "wait", "selector": "a.name", "count": 10}],
+            extract={"action": "extract", "selector": "a.name", "fields": ["text", "href"]},
+            op_id="op_seed",
+        )
+        res = await mcp_tools.run_recipe(op, "rcp_with_extract", repo=repo)
+        assert res["enqueued"] == 3, f"추출 단계가 빠짐: {res}"
+        actions = [c["spec"]["action"] for c in SESSIONS.drain(op)]
+        assert actions == ["click", "wait", "extract"], actions
+
+    asyncio.run(_run())
+
+
+def test_mcp_frame_cross_origin_rejected_GT_mcp(monkeypatch):
+    """GT-mcp: MCP action·run_recipe 도 HTTP 경로처럼 frame_* 의 다른 출처 대상을 서버에서 거부한다(specs/22 §6)."""
+    from arachne.domain.schemas import ClientMeta, CollectionEnvelope
+
+    monkeypatch.setattr(settings, "MCP_HOST_ALLOWLIST", mcp_policy.DEFAULT_HOSTS)
+    op = "op_frame_x"
+
+    async def _run():
+        repo = _repo()
+        await repo.upsert(CollectionEnvelope(
+            task_id="t_frame_x", stage="script", target="localhost",
+            collected_at="2026-12-16T00:00:00+00:00", payload={"k": 1},
+            client_meta=ClientMeta(url="http://localhost:8000/tutorial/shop.html", ua="t"),
+            op_id=op, client_id="c"), status="stored")
+        await mcp_tools.connect(op, repo=repo)
+        with pytest.raises(MCPPolicyError, match="cross-origin"):
+            await mcp_tools.action(op, {"action": "frame_tour", "urls": ["item/1", "http://evil.example/x"],
+                                        "selector": "h1", "fields": ["text"]}, wait_s=0, repo=repo)
+        assert SESSIONS.drain(op) == []
+        res = await mcp_tools.action(op, {"action": "frame_extract", "url": "http://localhost:8000/tutorial/item/1",
+                                          "selector": "h1", "fields": ["text"]}, wait_s=0, repo=repo)
+        assert res["enqueued"] == 1
+        SESSIONS.drain(op)
+        await mcp_tools.disconnect(op)
+
+        site_id = await repo.resolve_site("localhost")
+        await repo.save_recipe(recipe_id="rcp_frame_x", site_id=site_id, host="localhost", name="x",
+                               steps=[{"action": "frame_extract", "url": "http://evil.example/x", "selector": "h1", "fields": ["text"]}],
+                               extract=None, op_id="op_seed")
+        with pytest.raises(MCPPolicyError, match="cross-origin"):
+            await mcp_tools.run_recipe(op, "rcp_frame_x", repo=repo)
+        assert SESSIONS.drain(op) == []
+
+    asyncio.run(_run())

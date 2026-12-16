@@ -86,6 +86,8 @@ class PostgresCollectionRepository(ICollectionRepository):
         client_meta_str = json.dumps(client_meta_dict)
         collected_at_str = envelope.collected_at.isoformat()
         now_str = datetime.now(timezone.utc).isoformat()
+        # processed_at = 저장(stored) 완료 시각. 아직 received(write-ahead)면 비워 둔다.
+        processed_str = now_str if status == "stored" else None
         op_id = getattr(envelope, "op_id", None)
         client_id = getattr(envelope, "client_id", None)
 
@@ -106,9 +108,10 @@ class PostgresCollectionRepository(ICollectionRepository):
                         processed_at = excluded.processed_at,
                         op_id = excluded.op_id,
                         client_id = excluded.client_id
+                    WHERE collections.op_id IS NOT DISTINCT FROM excluded.op_id
                     """,
                     task_id_str, envelope.stage, envelope.target, payload_str, client_meta_str,
-                    status, collected_at_str, now_str, now_str, op_id, client_id, site_id,
+                    status, collected_at_str, now_str, processed_str, op_id, client_id, site_id,
                 )
 
     async def get(self, task_id: UUID | str, stage: str | None = None) -> list[CollectionRecord]:
@@ -307,19 +310,23 @@ class PostgresCollectionRepository(ICollectionRepository):
             },
         }
 
-    async def list_collections(self, op_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    async def list_collections(
+        self, op_id: str | None = None, limit: int = 50, *, target: str | None = None
+    ) -> list[dict[str, Any]]:
+        sql = ("SELECT task_id, stage, target, site_id, op_id, status, payload, collected_at, received_at "
+               "FROM collections WHERE TRUE")
+        params: list[Any] = []
+        if op_id:
+            params.append(op_id)
+            sql += f" AND op_id = ${len(params)}"
+        if target:
+            params.append(target)
+            sql += f" AND target = ${len(params)}"
+        params.append(limit)
+        sql += f" ORDER BY received_at DESC LIMIT ${len(params)}"
         pool = await self._pool()
-        cols = "task_id, stage, target, site_id, op_id, status, payload, collected_at, received_at"
         async with pool.acquire() as conn:
-            if op_id:
-                rows = await conn.fetch(
-                    f"SELECT {cols} FROM collections WHERE op_id = $1 ORDER BY received_at DESC LIMIT $2",
-                    op_id, limit,
-                )
-            else:
-                rows = await conn.fetch(
-                    f"SELECT {cols} FROM collections ORDER BY received_at DESC LIMIT $1", limit
-                )
+            rows = await conn.fetch(sql, *params)
         return [{
             "task_id": r["task_id"], "stage": r["stage"], "target": r["target"],
             "site_id": r["site_id"], "op_id": r["op_id"], "status": r["status"],
@@ -540,21 +547,22 @@ class PostgresCollectionRepository(ICollectionRepository):
             )
         return dict(row) if row is not None else None
 
-    async def sync_delta(self, op_id: str, since: str | None = None) -> list[dict[str, Any]]:
+    async def sync_delta(
+        self, op_id: str, since: str | None = None, *, site_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """SqliteCollectionRepository.sync_delta 와 같다 — status 로 거르지 않는 이유도 그쪽 참고."""
+        sql = "SELECT site_id, target, stage, payload, received_at FROM collections WHERE op_id = $1"
+        params: list[Any] = [op_id]
+        if since:
+            params.append(since)
+            sql += f" AND received_at > ${len(params)}"
+        if site_id:
+            params.append(site_id)
+            sql += f" AND site_id = ${len(params)}"
+        sql += " ORDER BY received_at ASC"
         pool = await self._pool()
         async with pool.acquire() as conn:
-            if since:
-                rows = await conn.fetch(
-                    "SELECT site_id, target, stage, payload, received_at "
-                    "FROM collections WHERE op_id = $1 AND received_at > $2 ORDER BY received_at ASC",
-                    op_id, since,
-                )
-            else:
-                rows = await conn.fetch(
-                    "SELECT site_id, target, stage, payload, received_at "
-                    "FROM collections WHERE op_id = $1 ORDER BY received_at ASC",
-                    op_id,
-                )
+            rows = await conn.fetch(sql, *params)
         return [{
             "site_id": r["site_id"], "target": r["target"], "stage": r["stage"],
             "payload": json.loads(r["payload"]), "received_at": r["received_at"],

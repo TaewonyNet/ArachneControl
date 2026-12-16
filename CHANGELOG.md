@@ -7,6 +7,29 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
+### Fixed — 실사용 QA(UI·MCP·iframe)에서 나온 것
+- **MCP 가 튜토리얼 3부에서 막히던 문제.** `connect` 가 탭의 호스트(localhost)로 묶이는데 허용 목록이 코드에
+  빈 값으로 고정돼 있고 바꿀 방법이 없어, 데이터를 한 번이라도 저장한 탭은 observe·click·extract·`run_recipe`
+  가 전부 `host 비허용` 이었다. 설정 `MCP_HOST_ALLOWLIST`(쉼표 구분, 기본 `localhost,127.0.0.1,::1`)를 추가 —
+  공개 사이트는 여전히 적어야 열리고, 빈 값이면 전부 거부. `arachne info` 가 현재 값을 보여 준다.
+- MCP `run_recipe` 가 저장된 추출 단계를 빼고 실행하던 것(오류 없이 아무것도 수집 안 됨) → UI 불러오기처럼
+  탐색 단계 뒤에 추출을 붙여 실행. 허용 안 된 호스트는 첫 동작이 아니라 `connect` 에서 바로 거부(고칠 설정 이름 포함).
+- MCP `action`·`run_recipe` 가 `frame_extract`/`frame_tour` 의 서버측 same-origin 검사(HTTP 경로에만 있던 것)를
+  건너뛰던 것 → 같은 판정(`domain.actions.frame_origin_violation`)을 공유해 다른 출처 대상을 거부.
+- 관리 화면이 없는 탭이 느린 폴링(20초) 사이마다 '연결 끊김'으로 깜빡이던 것(연결 판정 창도 20초) →
+  판정 창 30초. 에이전트의 `list_sessions` 가 빈 목록을 보던 원인.
+- `processed_at` 이 저장 전(`received`) 행에도 찍히던 것 → `stored` 때만 기록.
+- `TARGETS` 가 깨진 JSON 이거나 객체가 아니면 경고 없이 비던 것 → 경고 로그를 남긴다.
+- 청크(GET 비콘) 경로의 `fetch_image` 결과에 `size` 가 빠지던 것 → 단일 업로드와 같은 모양.
+- MCP `list_recipes` 의 `site_id` 를 선택으로 — 에이전트가 site_id 를 알아낼 도구가 없었다. 생략하면 전체(행마다 `host`).
+- `frame_extract`/`frame_tour` 가 404 페이지를 `ok:true, count:0` 으로 알리던 것 → `ok:false, error:"http_404"`.
+  `frame_tour` 전체 `ok` 는 한 페이지라도 성공했을 때만 true.
+- 튜토리얼 상점의 상품 링크(`item/<id>`)가 없는 페이지(404)였다 → 상세 페이지 `/tutorial/item/{id}` 추가
+  (상품 데이터는 shop.html 배열 하나에서 읽음). 목록→상세 iframe 흐름을 샘플로 연습할 수 있다.
+- `arachne info --port` — 다른 포트로 띄운 서버의 주소를 맞게 보여 준다.
+
 ### Added
 - **`type` 액션**: input/textarea/contenteditable에 텍스트 입력(변형). `submit:true`면 Enter 키
   이벤트 추가 디스패치(채팅형 UI 전송 트리거). 텍스트는 값으로만 주입 — `script`/`eval` 노출 없음.
@@ -38,6 +61,131 @@
   해도 구버전이 캐시돼 계속 로드되던 문제 해소).
 - 교정 UI의 "이미지 업로드" 라벨을 "바이너리 업로드"로 정정(이미지 한정 아님 — `img` 요소의
   `src`만 있으면 어떤 바이너리든 가능).
+
+### Added — 에이전트가 MCP 로 실제로 쓸 수 있게
+- MCP `list_sessions` 도구: 지금 연결된 탭의 op·주소. 에이전트가 op 를 몰라도 시작할 수 있다
+  (로더가 폴링 때 탭 주소(쿼리·해시 제외)를 알려 준다).
+- `observe` 액션(읽기 전용): 반복 요소 묶음(목록 후보)·버튼·입력칸·제목을 셀렉터와 함께 돌려준다.
+- MCP `action` 이 탭의 회신을 기다려 결과(`done`·`result`)를 바로 돌려준다(`wait_s`, 기본 10초·최대 30초).
+  도구 설명에 액션별 spec 예시와 fields 의미를 적었다.
+- `scripts/agent_eval.py`: 실제 에이전트(`claude -p`)로 샘플 상점의 상품 10개를 모으게 해 통과/턴/비용을
+  보고한다(손으로 실행). 현재 sonnet 3/3 통과, 9턴·약 $0.15.
+
+### Added — 한 줄 설치(프로그램 + MCP)
+- **설치기 `install/arachne_setup.py`**(PEP 723, 표준 라이브러리만): `uv run <URL> setup` 한 명령으로
+  `uv tool install 'arachne[mcp]'` → `~/.arachne/env`(관리 토큰 자동 생성, 0600/0700, 재실행 시 유지)
+  → Claude Code 에 MCP 등록(`claude mcp add --transport http … --header "Authorization: Bearer …"`).
+  `mcp --server URL`(원격 서버만 등록, 토큰은 화면 입력/`ARACHNE_TOKEN`), `status`, `uninstall [--purge]`.
+  토큰 값은 어떤 출력에도 찍지 않는다.
+- **`install/setup.sh` · `install/setup.ps1`**: uv 가 없으면 설치한 뒤 위 명령을 부르는 한 줄 진입점
+  (`curl -fsSL …/setup.sh | bash`, `irm …/setup.ps1 | iex`). 설치기 주소는 https 만 허용.
+- **`arachne` 콘솔 명령**: `arachne serve [--host] [--port]`, `arachne info`, `arachne --version`.
+  설치본은 `~/.arachne/env`·`~/.arachne/arachne.db`(`ARACHNE_HOME`)를 쓴다.
+- **mcp SDK 2.x 지원**(`MCPServer`) — 1.x(`FastMCP`)도 계속 지원. 정책 거부 사유가 `ToolError` 로
+  클라이언트에 그대로 전달된다.
+- **튜토리얼** `docs/tutorial/README.md` + 서버가 직접 제공하는 샘플 상점 `GET /tutorial/shop.html`(공개, 외부 리소스 없음, 가짜 데이터) —
+  교정 화면은 주소가 비면 이 샘플을 다른 호스트명(127.0.0.1↔localhost)으로 연다.
+  실제 조작으로 찍은 화면 포함.
+- **교정 — 대상 연결 안내 + 📱 모바일 창**: 대상은 북마크바가 있는 **일반 탭**으로 연다(기존 팝업 창은
+  북마크바가 없어 북마크릿을 누를 수 없었다). 연결 전엔 교정 카드에 연결 안내와 그 op 의 북마크릿 버튼을
+  보여 준다. 연결 뒤 **📱 모바일 창으로**(`POST /agent/mobile`) → 대상 탭에 뜬 버튼 클릭 → 같은 출처
+  모바일 크기 창(390×844 등)을 열어 로더를 넘겨 심고 원래 탭은 폴링을 멈춘다(`loader.ts` `mobile` 명령).
+- CI `install` 잡: 윈도·맥·리눅스에서 설치 한 줄 → 설치본 기동 → MCP 401/200 스모크(`scripts/install_smoke.py`).
+
+### Security
+- **`/mcp` 무인증 노출 수정** — `ENABLE_MCP=1` 이면 토큰 없이 `connect/action/run_recipe` 를 부를 수
+  있었다. 이제 관리 토큰(`Authorization: Bearer` 또는 `X-Admin-Token`, 쿼리 토큰은 불허)이 필요하다.
+- **관리 UI 저장형 XSS 수정** — 공개 API(`/agent/register`·수집 비콘)로 들어온 `op_id`·`task_id`·`host`
+  가 인라인 `onclick` 문자열에 따옴표 이스케이프 없이 들어가 관리 토큰을 탈취할 수 있었다. 핸들러
+  인자를 `jsq()`(JSON 리터럴 + 속성 이스케이프)로 바꾸고 `esc()` 가 따옴표도 이스케이프한다. 공개 API의
+  `op_id`·`client_id`·`task_id` 는 `[A-Za-z0-9_.:-]{1,128}` 만 허용(422).
+- **블롭 다운로드 XSS 수정** — 업로드 측이 정한 `content-type`(`text/html`·`image/svg+xml` 등)을 그대로
+  같은 출처에서 내주던 것을, 래스터 이미지만 inline·나머지는 첨부로 내리고 `nosniff` + `CSP: sandbox` 적용.
+- **블롭 메모리 상한** — 무인증 청크 업로드의 미완 업로드 수(64)·업로드당 크기·전체 보관량(256MB) 상한,
+  `POST /agent/blob` 은 `Content-Length` 로 본문을 읽기 전에 거절.
+- sdist 는 명시 목록만 포함(로컬 `.claude/`·`.env` 혼입 방지), `.gitignore` 에 `.env`·`.claude/` 등 추가.
+
+### Changed — 단위 테스트할 수 있게 나눔
+- 로더의 DOM 액션(click·scroll·hover·wait·type·extract·observe)을 `client/ts/actions.ts` 로 분리 —
+  문서·창·시간을 주입받아 검증값을 돌려준다. `bun test` 가 happy-dom 에 **실제 튜토리얼 상점**
+  (`shop.html`)을 올려 observe → 더보기 → wait → extract 10개를 브라우저 없이 확인(GT-action-dom).
+- JS 개발 의존성을 `package.json`/`bun.lock` 으로 고정(happy-dom·typescript, 배포물에는 안 들어감).
+  게이트가 `bun install --frozen-lockfile` → `tsc`(로더 타입 검사, 새로 추가) → `bun test` 순으로 돈다.
+- MCP Host 검사를 `adapters/mcp/host_gate.py` 순수 함수로, 액션 결과 대기를 `await_action_result` 로
+  떼고 단위 테스트 추가(GT-mcp-unit — Host/Origin, 결과 대기, 연결 목록, 점유 TTL, agent_eval 채점).
+- 튜토리얼 실주행 e2e(GT-tutorial-run, `tests/e2e/test_e2e_tutorial.py`): 문서 1·2부를 관리 화면과
+  상점 탭에서 문서에 적힌 버튼대로 눌러 결과를 확인한다. `ARACHNE_TUTORIAL_SHOTS=docs/tutorial/img`
+  로 돌리면 문서 그림도 이 테스트가 다시 찍는다.
+
+### Changed — 기능과 화면 분리, 화면은 켜고 끌 수 있게
+- 관리 UI 를 끌 수 있다: `ENABLE_UI=0` 또는 `arachne serve --no-ui` → `/ui` 404, 서버는 API·MCP 만(헤드리스).
+  기능·데이터·튜토리얼 샘플은 그대로, `/status` 에 `ui_enabled`.
+- 관리 UI 를 Python 문자열(`admin.py` 1,250줄)에서 `src/arachne/ui/`(index.html + `ts/schema.ts`·`app.ts` → tsc
+  산출물 `schema.js`·`app.js`)로 분리. 게이트가 타입 검사·산출물 신선도·인라인 핸들러 이름을 검사한다.
+- 레시피 재생을 서버 한 곳으로: `POST /agent/replay`(전 단계 검증 후 한 번에 투입, 하나라도 틀리면 아무것도 안
+  넣음). UI 전체 재생과 MCP `run_recipe` 가 같은 `domain.actions.parse_steps` 를 쓴다 — 전에는 UI 가 단계를 0.7초
+  간격으로 하나씩 보냈다.
+- UI 의 액션 입력 칸 정의가 서버 Pydantic 모델에서 생성한 타입(`scripts/gen_ui_types.py` → `actions.gen.d.ts`)에
+  묶였다 — 칸이 만드는 값이 서버 모델과 다르거나 액션이 빠지면 tsc 가 실패한다.
+
+### Added — 데이터 내보내기
+- 데이터 탭 **⬇ CSV / ⬇ JSON**: 수집을 상품 하나 = 한 줄인 표로 내려받는다(열: received_at·target·source + 수집
+  필드). 사이트·op 필터, 엑셀용 BOM, 수식 주입 방지. API `GET /api/v1/collections/export`(관리 인증).
+- 데이터 탭이 원본 JSON 대신 표(레코드 N개 · 필드)와 출처(사이트 등록 / 추출)를 보여 준다. 사이트 필터 추가.
+- README 머리에 "쓰는 법 — 세 가지" 표.
+
+### Added — extract 결과 저장
+- 교정 재생·단계 테스트·MCP 로 실행한 `extract` 결과를 데이터 탭(collections)에 저장한다. 형태는 사이트 등록
+  수집과 같다(`payload.items`, `source: "extract"`). 전에는 화면 미리보기(40값)로만 보이고 사라졌다.
+  로더가 결과와 함께 페이지 주소·탭 id 를 보내고, 한 번에 보내는 값은 200개까지.
+
+### Security — 보안 점검 남은 항목
+- rate-limit 우회: `?op=` 를 요청마다 바꾸면 매번 새 버킷이라 상한이 무의미했다. 같은 IP 의 op 트래픽 전체에
+  상한(op 상한 × 5)을 더하고, 터널·로컬 프록시 뒤 실제 IP 는 루프백 peer 일 때만 `CF-Connecting-IP`·
+  `X-Forwarded-For` 로 읽는다.
+- 수집 기록 덮어쓰기: 같은 (task_id, stage) 로 다른 op 가 제출하면 기존 기록의 내용과 op 를 바꿔 버렸다.
+  이제 op 가 같을 때만 갱신(SQLite·Postgres).
+- `sync.js` 사이트 간 유출: op 의 모든 사이트 데이터를 돌려줘, 로더가 이를 지금 페이지의 localStorage
+  (그 사이트 JS 가 읽을 수 있음)에 쌓았다. 이제 `target`(요청 페이지 호스트) 필수, 그 사이트(별칭 포함) 것만.
+- 관리 토큰이 주소(`?token=`)로 나가 접근 로그·브라우저 기록에 남던 것: WebUI 는 `X-Admin-Token` 헤더로만
+  보내고, 바이너리 다운로드·미리보기는 헤더로 받아 object URL 로 보여 준다.
+
+### Changed — 테스트 규격(docs/TESTING.md)
+- 크기(small/medium/large)를 디렉터리로 자동 마킹, `--strict-markers`. 빠른 확인 `pytest -m small`.
+- 겹치던 테스트 정리: 브라우저를 안 쓰던 e2e 10개(health·operators·payload·loader 서빙·commands.js·
+  브라우저 안 랭킹 스크립트·토큰 401·모바일 창 크기 검증)를 지우거나 integration 으로 내림, script 거부·결과 대기 중복 3개 제거.
+  e2e 35 → 25, 확인 범위는 그대로.
+- 게이트에 large 테스트 예산(≤25, live 제외) 검사 추가.
+- 게이트 pytest 를 파일 단위 병렬(pytest-xdist `-n auto --dist loadfile`)로 — 110초 → 약 30초.
+- 자리가 틀린 테스트 정리: DB 를 쓰던 `unit/test_store.py`·앱을 띄우던 터널 테스트 5개를 integration 으로,
+  완전히 같은 터널 종료 테스트 1개 삭제.
+
+### Fixed — MCP
+- 교정 **전체 재생**이 단계를 차례로 실행하지 않던 문제. 로더 폴링(2초) 한 번에 click·wait·extract 가
+  같이 오면 셋이 동시에 돌아, extract 가 더보기 로딩 전 5개만 보거나 늦게 끝난 wait 결과가 extract
+  결과를 덮었다(타이밍에 따라 통과·실패). 로더가 받은 액션을 순서대로 하나씩 실행하고, 앞 결과가 서버에
+  도착한 뒤에 다음 액션을 시작한다(결과 비콘이 동시에 나가면 서버에 순서가 뒤바뀌어 도착했다).
+- https(터널·`PUBLIC_URL`)로 연 `/mcp` 가 `421 Invalid Host header` 로 전부 거부되던 문제. Host/Origin
+  검사를 게이트가 요청마다 localhost·`PUBLIC_URL`·현재 터널 주소 기준으로 한다.
+- MCP 로 connect 한 뒤 10초가 지나면 로더가 20초 간격 폴링으로 느려져, 에이전트 액션이 최대 20초 늦게
+  실행되던 문제(v1.0.0 부터). MCP 가 점유한 op 는 관리자 있음으로 본다.
+- rate-limit 거부 메시지에 필요한 간격(1.5초)을 적는다.
+
+### Fixed
+- MCP `action` 첫 호출이 갓 부팅한 호스트(uptime < 최소 간격, 예: CI 러너)에서 rate-limit 으로 거부되던
+  버그(`last_action_at` 초기값 `0.0` 과 `time.monotonic()` 비교).
+- CI 빌드 신선도 실패 — bun 버전 미고정으로 CI(1.4.x)와 체크인 산출물(1.3.14)이 어긋남. `.bun-version` 으로 고정.
+- 설치본(wheel)에서 `/status`·`/metrics` 버전이 `unknown` 이던 문제 — 패키지 메타데이터로 폴백.
+- `PUBLIC_URL`(리버스 프록시) 뒤에서 `/mcp` 가 SDK DNS-rebinding 검사로 전부 거부되던 문제 — 그 호스트를 허용.
+- 교정 화면: 🎯 픽으로 칸을 채운 뒤에도 대상 페이지의 픽 모드가 켜진 채 남아, 이후 **테스트·전체 재생의
+  click 단계를 픽이 가로채 실제로 눌리지 않던** 버그 — 캡처 직후와 테스트·재생 직전에 픽 모드를 끈다.
+- 기동 배너가 `ARACHNE_PORT` 를 무시하고 `:8000` 을 출력하던 문제.
+
+### Changed
+- CI: 액션 최신 메이저(checkout v7·setup-uv v10·gitleaks v3, node24), `permissions: contents: read`,
+  Python 3.10 + 3.13 매트릭스.
+- 개발 의존성 `scrapling[fetchers]`(미사용, 스텔스 크롤링 도구 동반) → `playwright`. `mcp` extra 는 `>=1.28,<3`.
+- 휠에서 클라이언트 TS 원본·테스트 제외. 미사용 `_CommandParser` 제거.
 
 ## [1.3.0] - 2026-07-14
 
@@ -177,6 +325,7 @@
 - 완료 게이트 `scripts/verify.py`(pytest·ruff·mypy·bun·보안 AST). 라이선스 MIT.
 - 1차 목표는 내부·소규모 단일 노드. 단일 프로세스(인메모리 세션/큐) 한계는 의도된 경계이며 수평 확장은 인터페이스 교체로(`docs/specs/19_deployment_scaling.md`).
 
+[1.4.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.4.0
 [1.3.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.3.0
 [1.2.1]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.1
 [1.2.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.0

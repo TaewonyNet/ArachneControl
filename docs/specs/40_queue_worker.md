@@ -14,14 +14,17 @@ class IIngestQueue(ABC):
     async def publish(self, envelope: CollectionEnvelope) -> None: ...
     async def consume(self) -> CollectionEnvelope: ...   # FIFO, await 대기
 ```
-1차 구현 `InMemoryQueue` = `asyncio.Queue` 래퍼.
+1차 구현 `InMemoryQueue` = `asyncio.Queue(maxsize=DEFAULT_MAX_QUEUE=10000)` 래퍼. `publish`는 `put_nowait` — 가득 차면 경고 로그 + `queue_dropped` 증가 후 드롭(예외 없음).
 
 ## 워커 동작 (main.py lifespan)
 ```
 on startup(lifespan):
   init_db()
-  reprocess_received()         # ★ D-boot-recover: 정체 received → stored 자동 복구
+  (터널/공개 URL 결정, 토큰 배너 — specs/21·08)
+  deps._queue = deps._repo = None   # 큐·리포를 현재 이벤트 루프에 새로 바인딩
+  reprocess_received()         # ★ D-boot-recover: 정체 received → stored 자동 복구(+stored 카운터)
   asyncio.create_task(worker)
+  RETENTION_DAYS>0 이면 retention worker 도 생성(specs/08 §3)
 worker loop:
   env = await queue.consume()
   for attempt in 1..3:         # 유계 재시도(일시 DB 오류 흡수)
@@ -60,6 +63,6 @@ on shutdown: 워커가 안전한 지점(큐 대기 중)으로 돌아올 때까�
 - `RabbitMqQueue`/`KafkaQueue`로 교체 + Celery 워커(3차). 동일 인터페이스·동일 시드 GT 재사용. DLQ는 그때 활성화.
 
 ## Golden Test 매핑
-- **GT-queue**(부품): publish→consume FIFO·lifecycle.
-- **GT-seed**(이음새, ★`docs/80`): 앱을 **lifespan ON**으로 띄워 collect → 잠시 후 조회 시 `status=="stored"` **AND** `/status.stored` 증가. *(부품 테스트로는 절대 안 잡히는 합류 검증)*
+- **GT-queue**(부품, `tests/unit/test_queue.py` — units.json엔 미등록 라벨): publish→consume FIFO·maxsize 초과 드롭.
+- **GT-seed**(이음새, `tests/integration/test_gt_seed.py`): 앱을 **lifespan ON**으로 띄워 collect → 잠시 후 조회 시 `status=="stored"` **AND** `/status.stored` 증가. *(부품 테스트로는 절대 안 잡히는 합류 검증)*
 > 테스트에 `GT-queue`/`GT-seed` 명시.

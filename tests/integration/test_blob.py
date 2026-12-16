@@ -92,3 +92,48 @@ def test_blob_size_limit_rejected_GT_blob():
         up = client.post(f"/agent/blob?op={op}", content=oversized,
                          headers={"Content-Type": "application/octet-stream"})
         assert up.status_code == 413
+
+
+@pytest.mark.parametrize("ctype", ["text/html", "image/svg+xml", "application/javascript"])
+def test_blob_active_content_served_as_attachment_GT_blob(ctype):
+    """공개 업로드가 고른 content-type 으로 스크립트 실행 문서를 내주지 않는다(저장형 XSS 차단)."""
+    with TestClient(app) as client:
+        op = _new_op(client)
+        up = client.post(f"/agent/blob?op={op}", content=b"<script>alert(1)</script>",
+                         headers={"content-type": ctype})
+        blob_id = up.json()["blob_id"]
+        r = client.get(f"/agent/blob/{blob_id}?op={op}")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "application/octet-stream"
+        assert r.headers["content-disposition"].startswith("attachment")
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert "sandbox" in r.headers["content-security-policy"]
+
+
+def test_blob_raster_image_served_inline_sandboxed_GT_blob():
+    with TestClient(app) as client:
+        op = _new_op(client)
+        up = client.post(f"/agent/blob?op={op}", content=b"\x89PNG\r\n\x1a\n",
+                         headers={"content-type": "image/png"})
+        r = client.get(f"/agent/blob/{up.json()['blob_id']}?op={op}")
+        assert r.headers["content-type"] == "image/png"
+        assert "content-disposition" not in r.headers
+        assert "sandbox" in r.headers["content-security-policy"]
+
+
+def test_blob_chunk_upload_reports_size_GT_blob():
+    """GT-blob: 청크(GET 비콘) 경로도 단일 업로드처럼 결과에 size(조립된 바이트 수)를 준다."""
+    import base64
+    with TestClient(app) as client:
+        op = _new_op(client)
+        payload = b"\x89PNG\r\n" + b"x" * 40
+        b64 = base64.b64encode(payload).decode()
+        parts = [b64[:20], b64[20:]]
+        for i, part in enumerate(parts):
+            r = client.get("/api/v1/blob-chunk.json", params={
+                "op": op, "upload_id": "u_size_1", "idx": i, "total": len(parts),
+                "content_type": "image/png", "data": part})
+            assert r.status_code == 202
+        v = client.get(f"/agent/session?op={op}").json()["last_result"]["verify"]
+        assert v["ok"] is True and v["content_type"] == "image/png"
+        assert v["size"] == len(payload)

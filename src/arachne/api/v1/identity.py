@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from arachne.api.deps import CollectionRepo, get_repo, require_admin
 from arachne.config import settings
 from arachne.domain.commands import CollectCmd, parse_command
-from arachne.domain.schemas import ClientProfile
+from arachne.domain.schemas import ClientProfile, SafeId
 
 router = APIRouter()
 
@@ -47,8 +47,8 @@ class OperatorCreateResponse(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    op_id: str
-    client_id: str
+    op_id: SafeId
+    client_id: SafeId
     client_meta: dict[str, Any] = {}
 
 

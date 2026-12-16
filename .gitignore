@@ -5,6 +5,19 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# 로컬 비밀·개인 설정(토큰·DB 비밀번호·로컬 경로가 들어갈 수 있음)
+.env
+.env.*
+.claude/
+.idea/
+.vscode/
+.DS_Store
 
 # 런타임 데이터(수집 DB는 체크인 금지)
 *.db
@@ -18,7 +31,6 @@ certs/
 
 # TS 빌드 임시(생성 .d.ts·node 흔적 — loader.v2.js는 체크인 산출물이라 제외)
 node_modules/
-bun.lock
 bun.lockb
 src/arachne/client/ts/commands.d.ts
 

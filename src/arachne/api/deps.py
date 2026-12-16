@@ -16,7 +16,7 @@ _GENERATED_ADMIN_TOKEN = secrets.token_urlsafe(24)
 
 # 인증 면제 경로(무가드). WebUI 셸(HTML만, 데이터 없음)은 토큰 입력 화면 진입점이라
 # 토큰 없이 열려야 한다. 데이터/관리 API는 전부 가드 대상.
-_AUTH_EXEMPT_PATHS = frozenset({"/ui"})
+_AUTH_EXEMPT_PATHS: frozenset[str] = frozenset()  # /ui 는 이제 admin 라우터 밖(api/v1/ui.py)
 
 
 def effective_admin_token() -> str | None:

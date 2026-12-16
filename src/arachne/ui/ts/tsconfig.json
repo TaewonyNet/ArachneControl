@@ -1,0 +1,13 @@
+{
+  "//": "관리 UI 칸 정의 — 엄격 검사만(출력 없음). 출력은 tsconfig.app.json.",
+  "compilerOptions": {
+    "target": "es2017",
+    "lib": ["es2017", "dom", "dom.iterable"],
+    "strict": true,
+    "noEmit": true,
+    "types": [],
+    "skipLibCheck": true,
+    "newLine": "lf"
+  },
+  "files": ["schema.ts"]
+}

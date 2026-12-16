@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arachne 관리</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --line:#2a2f3a; --fg:#e6e9ef; --mut:#9aa4b2; --accent:#1a73e8; --ok:#34a853; --warn:#f9ab00; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:18px; margin:0; } header .v { color:var(--mut); font-size:12px; }
+  nav { display:flex; gap:4px; padding:0 14px; border-bottom:1px solid var(--line); background:#0c0e12; position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  nav button { background:none; border:none; color:var(--mut); padding:12px 16px; cursor:pointer; font:inherit; border-bottom:2px solid transparent; }
+  nav button.on { color:var(--fg); border-bottom-color:var(--accent); }
+  main { max-width:1000px; margin:0 auto; padding:20px; }
+  .tab { display:none; } .tab.on { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 6px; } .card p.d { color:var(--mut); margin:0 0 12px; }
+  label { display:block; color:var(--mut); font-size:12px; margin:8px 0 4px; }
+  input, select, textarea { width:100%; padding:8px 10px; background:#0c0e12; border:1px solid var(--line); border-radius:6px; color:var(--fg); font:inherit; }
+  textarea { resize:vertical; min-height:60px; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; }
+  button.btn { padding:8px 14px; background:var(--accent); color:#fff; border:none; border-radius:6px; cursor:pointer; font:inherit; }
+  button.sec { background:#2a2f3a; color:var(--fg); border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button.danger { background:#3a2a2a; color:#f3b0b0; border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button.ghost { background:none; border:1px solid var(--line); color:var(--mut); border-radius:6px; padding:6px 10px; cursor:pointer; font:inherit; font-size:12.5px; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
+  .row > div { flex:1; min-width:160px; }
+  .tablewrap { overflow-x:auto; }
+  @media (max-width:640px){ .row > div { flex:1 1 100%; } .row > button { width:100%; } main { padding:12px; } nav button { padding:10px 12px; } .card { overflow-x:auto; } table { min-width:520px; } }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .stat .n { font-size:26px; font-weight:700; } .stat .l { color:var(--mut); font-size:12px; }
+  .bm { display:inline-block; padding:6px 12px; background:var(--ok); color:#fff; border-radius:6px; text-decoration:none; font-weight:600; }
+  table { width:100%; border-collapse:collapse; margin-top:12px; font-size:12.5px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  table.recs { margin-top:6px; font-size:12px; } table.recs th, table.recs td { padding:3px 6px; }
+  th { color:var(--mut); font-weight:600; }
+  pre { background:#0c0e12; border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; max-height:380px; font-size:12px; margin:12px 0 0; }
+  code { background:#0c0e12; padding:1px 5px; border-radius:4px; }
+  .mut { color:var(--mut); } .ok { color:var(--ok); } .warn { color:var(--warn); }
+  .tag { background:#0c0e12; border:1px solid var(--line); border-radius:4px; padding:1px 6px; font-size:11px; }
+  .steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; }
+  .step { background:#0c0e12; border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .step b { color:var(--accent); }
+  .badge { display:inline-block; padding:4px 8px; border-radius:4px; font-size:12px; font-weight:600; background:#0c0e12; border:1px solid var(--line); }
+  .badge.ok { border-color:var(--ok); color:var(--ok); }
+  .badge.warn { border-color:var(--warn); color:var(--warn); }
+  .badge.muted { border-color:var(--line); color:var(--mut); }
+
+  /* ---- 교정: 스키마 기반 동적 필드 ---- */
+  .field-grid { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+  .field-grid .f { flex:1; min-width:170px; }
+  .field-grid .f.f-selector { position:relative; }
+  .selector-wrap { display:flex; gap:6px; }
+  .selector-wrap input { flex:1; }
+  .pickfield-btn { flex:0 0 auto; padding:8px 10px; background:#0c0e12; border:1px solid var(--line); border-radius:6px; color:var(--accent); cursor:pointer; font-size:13px; white-space:nowrap; }
+  .pickfield-btn.on { background:var(--accent); color:#fff; border-color:var(--accent); animation:pickpulse 1.4s ease-in-out infinite; }
+  @keyframes pickpulse { 0%,100%{opacity:1;} 50%{opacity:.55;} }
+  .seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg button { flex:1; padding:8px 8px; background:#0c0e12; color:var(--mut); border:none; border-right:1px solid var(--line); font:inherit; font-size:12.5px; cursor:pointer; }
+  .seg button:last-child { border-right:none; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .tags-input { display:flex; flex-wrap:wrap; gap:5px; padding:7px 8px; background:#0c0e12; border:1px solid var(--line); border-radius:6px; min-height:38px; }
+  .tags-input input { flex:1; min-width:80px; border:none; background:none; padding:2px; }
+  .chip { display:inline-flex; align-items:center; gap:5px; background:#1f2937; color:#cfe0ff; border:1px solid #2f3d52; border-radius:999px; padding:3px 6px 3px 10px; font-size:12px; white-space:nowrap; }
+  .chip .x { cursor:pointer; opacity:.65; padding:0 3px; } .chip .x:hover { opacity:1; }
+  .field-hint { color:var(--mut); font-size:11px; margin-top:3px; }
+  .checkbox-row { display:flex; align-items:center; gap:6px; padding:8px 0 0; font-size:12.5px; color:var(--mut); cursor:pointer; }
+  .checkbox-row input { width:auto; }
+
+  .presets-row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 4px; }
+  .preset-btn { background:#12161d; border:1px dashed var(--line); color:var(--mut); border-radius:6px; padding:6px 11px; font-size:12px; cursor:pointer; }
+  .preset-btn:hover { border-color:var(--accent); color:var(--fg); }
+
+  #stepTable tr[draggable="true"] { cursor:grab; }
+  #stepTable tr.dragging { opacity:.35; }
+  #stepTable tr.editing-row { outline:2px solid var(--accent); outline-offset:-2px; }
+  .drag-handle { color:var(--mut); cursor:grab; padding:0 4px; user-select:none; }
+  .edit-panel-row td { background:#12161d; padding:14px 12px; }
+  .edit-panel-actions { display:flex; gap:8px; margin-top:12px; }
+
+  .connect-guide { margin-top:12px; padding:10px 14px; border:1px dashed var(--accent); border-radius:8px; font-size:13px; }
+  .connect-guide ol { margin:6px 0 0; padding-left:20px; }
+  .connect-guide li { margin:4px 0; }
+  .connect-guide.done { display:none; }
+  .connect-guide.flash { animation:pickpulse 1s ease-in-out 3; }
+  .guide-bm a.bm { margin:2px 6px 2px 0; }
+  .highlight-hint { margin-top:10px; padding:9px 12px; background:rgba(52,168,83,0.12); border:1px solid rgba(52,168,83,0.35); border-radius:6px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<header style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+  <div style="display:flex;align-items:center;gap:10px;">
+    <h1>🕷 Arachne 관리</h1>
+    <span class="v" id="ver"></span>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;">
+    <input id="token-input" type="password" placeholder="ADMIN_TOKEN" style="width:160px;padding:4px 8px;font-size:12px;margin:0;">
+    <button class="btn" style="padding:4px 8px;font-size:12px;" onclick="saveTokenUi()">저장</button>
+    <button class="danger" style="padding:4px 8px;font-size:12px;" onclick="clearTokenUi()">비우기</button>
+  </div>
+</header>
+<div id="toast" style="position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;color:#fff;padding:10px 16px;border-radius:8px;opacity:0;transition:opacity .3s;font-size:13px;pointer-events:none"></div>
+<nav>
+  <button id="nav-home" class="on" onclick="showTab('home')">현황</button>
+  <button id="nav-bm"   onclick="showTab('bm')">북마크릿</button>
+  <button id="nav-calib" onclick="showTab('calib')">교정</button>
+  <button id="nav-site" onclick="showTab('site')">사이트</button>
+  <button id="nav-data" onclick="showTab('data')">데이터</button>
+  <button id="nav-log"  onclick="showTab('log')">로그</button>
+</nav>
+<main>
+
+  <!-- 현황 -->
+  <section id="tab-home" class="tab on">
+    <div id="homeCta" style="margin-bottom:16px"></div>
+    <div class="card">
+      <h2>공개 URL 터널 상태</h2>
+      <div id="tunnelStatus"><span class="badge muted">조회 중...</span></div>
+    </div>
+    <div class="stats" style="margin-bottom:16px">
+      <div class="stat"><div class="n" id="sOps">–</div><div class="l">운영중 북마크릿</div></div>
+      <div class="stat"><div class="n" id="sSites">–</div><div class="l">등록 사이트</div></div>
+      <div class="stat"><div class="n" id="sCols">–</div><div class="l">수집 데이터(최근)</div></div>
+      <div class="stat"><div class="n" id="sProc">–</div><div class="l">처리(완료/수신)</div></div>
+      <div class="stat"><div class="n" id="sErr">–</div><div class="l">오류</div></div>
+    </div>
+    <div class="card">
+      <h2>사용 흐름</h2>
+      <div class="steps">
+        <div class="step"><b>1. 북마크릿 만들기</b><br>북마크릿 탭에서 생성 → 브라우저 북마크 바에 드래그.</div>
+        <div class="step"><b>2. 대상에서 클릭</b><br>수집할 페이지를 열고 북마크릿 클릭 → 교정 탭에 🟢 연결.</div>
+        <div class="step"><b>3. 교정(레시피)</b><br>교정 탭에서 동작(클릭·스크롤…)+목록 가져오기를 구성·테스트·저장.</div>
+        <div class="step"><b>4. 데이터 확인</b><br>데이터 탭에서 수집 결과 조회. 로그 탭에서 동작 추적.</div>
+      </div>
+      <p class="mut" style="margin-top:12px">※ 데이터는 서버 DB(<code>collections</code>)에 저장됩니다. 사이트를 등록하지 않으면 북마크릿을 눌러도 수집할 게 없습니다.</p>
+    </div>
+  </section>
+
+  <!-- 북마크릿 -->
+  <section id="tab-bm" class="tab">
+    <div class="card">
+      <h2>활용 가이드 — 일반형 vs CSP 우회형</h2>
+      <div class="steps">
+        <div class="step"><b>🕷 일반형(기본)</b><br>대부분 사이트에서 이걸로 충분합니다. 가볍고, 로더
+          로직이 바뀌어도 서버만 갱신하면 재등록 없이 그대로 씀.</div>
+        <div class="step"><b>🕷 CSP 우회형</b><br>일반형 클릭 후 <b>4초 안에 "로더 연결 실패" 알림창</b>이
+          뜨면 이 사이트가 외부 스크립트를 막고 있는 겁니다(CSP script-src). CSP 우회형을 대신 눌러보세요
+          — 로더 전체를 북마크릿에 통째로 담아 실행해 그 제한을 피해갑니다. 무거운 대신 더 많은
+          사이트에서 뜸.</div>
+        <div class="step"><b>⚠ 그래도 안 될 때</b><br>CSP 우회형을 눌렀는데 화면 <b>하단에 빨간
+          배너</b>가 뜨면, 로더는 떴지만 서버와 계속 통신은 안 되는 겁니다 — 이 사이트는 통신 채널까지
+          막혀 있어(github·트위터급) 북마크릿만으로는 완전히는 못 뚫습니다. 재연결되면 배너는 자동으로
+          사라집니다.</div>
+        <div class="step"><b>연결 확인</b><br>교정 탭에서 🟢 연결 표시로 실제 통신 여부를 최종
+          확인하세요 — 알림창·배너가 안 떴어도 🟢가 없으면 아직 연결 안 된 상태입니다.</div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>새 북마크릿 생성</h2>
+      <p class="d">생성 후 나오는 초록 버튼을 브라우저 <b>북마크 바로 드래그</b>하세요. 한 번 등록하면 영구 사용.</p>
+      <div class="row">
+        <div><label>라벨(선택)</label><input id="opLabel" placeholder="예: 뉴스수집-태원"></div>
+        <button class="btn" onclick="makeOp()">생성</button>
+      </div>
+      <div id="opResult" style="margin-top:10px"></div>
+    </div>
+    <div class="card">
+      <h2>운영중인 북마크릿</h2>
+      <p class="d">발급된 북마크릿(주체)과 누적 수집 건수. 북마크릿 칸을 북마크 바로 드래그해 재사용.</p>
+      <table id="opTable"></table>
+    </div>
+  </section>
+
+  <!-- 교정 (액션 타임라인) -->
+  <section id="tab-calib" class="tab">
+    <div class="card">
+      <h2>라이브 교정 <span id="calibConn" class="tag">⚪ 연결 안 됨</span></h2>
+      <p class="d" id="calibOpLabel">북마크릿 탭에서 "교정"을 누르면 여기로 들어옵니다.</p>
+      <div class="row">
+        <div><label>교정할 북마크릿(op) — 새로고침 후 여기서 다시 선택</label>
+          <select id="calibOpSel"></select></div>
+        <button class="sec" onclick="selectCalibOp()">이 op 교정</button>
+      </div>
+      <p class="mut">① 대상 페이지에서 북마크릿 클릭(🟢 연결) → ② 변형 액션 단계를 쌓고 각 단계 <b>테스트</b>(행위 검증) → ③ 마지막 <b>추출</b> → ④ <b>전체 재생</b>으로 목록 확인 → ⑤ <b>레시피 저장</b>.</p>
+      <div class="row">
+        <input id="calibUrl" placeholder="대상 URL — 비워 두면 튜토리얼 샘플 상점을 엽니다"><button class="sec" onclick="openTargetWindow()">새 탭에서 열기</button>
+        <button class="sec" id="focusTargetBtn" onclick="focusTargetWindow()" title="대상 탭으로 이동(연결 전이면 연결 방법 안내)">🔎 대상 창 보기</button>
+        <select id="mobileSize" style="flex:0 0 auto;width:auto" title="모바일 창 크기">
+          <option value="390x844">📱 iPhone (390×844)</option>
+          <option value="360x780">📱 Galaxy (360×780)</option>
+          <option value="768x1024">📱 태블릿 (768×1024)</option>
+        </select>
+        <button class="sec" id="mobileBtn" onclick="openMobileView()" disabled title="먼저 대상 탭을 연결(🟢)하세요">📱 모바일 창으로</button>
+        <span class="mut" id="pickedSel"></span>
+      </div>
+      <div id="connectGuide" class="connect-guide">
+        <b>대상 페이지 연결하기</b> <span class="mut">— 연결되면 이 안내는 접힙니다</span>
+        <ol>
+          <li>위 칸에 대상 주소를 넣고 <b>새 탭에서 열기</b>. <span class="mut">(북마크바가 보이는 일반 탭이어야 합니다 — 팝업 창에는 북마크바가 없어 북마크릿을 누를 수 없습니다.)</span></li>
+          <li>그 탭의 북마크바에서 이 북마크릿을 클릭: <span id="guideBm" class="guide-bm"></span><br>
+            <span class="mut">북마크바에 아직 없으면 위 버튼을 북마크바로 끌어다 놓으세요(크롬 북마크바 표시: Ctrl+Shift+B / ⌘+Shift+B).</span></li>
+          <li>제목 옆이 <b>🟢 연결됨</b>으로 바뀌면 끝. 4초 안에 "로더 연결 실패" 알림이 뜨면 <b>CSP 우회형</b>을 누르세요.</li>
+        </ol>
+        <p class="mut" style="margin:6px 0 0">📱 모바일 화면으로 보려면: 연결된 뒤 <b>모바일 창으로</b> → 대상 탭에 뜬 파란 버튼을 클릭 → 그 크기의 창이 열리고 연결이 그 창으로 넘어갑니다.
+          창 폭만 모바일이고 User-Agent 는 데스크톱이라, UA 로 모바일 페이지를 따로 주는 사이트는 크롬 개발자 도구의 기기 모드(Ctrl+Shift+M)를 쓰세요.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>액션 타임라인 <span class="mut">(변형 → 추출)</span></h2>
+      <div class="tablewrap"><table id="stepTable"></table></div>
+      <div id="highlightHint" class="highlight-hint" style="display:none">
+        <span id="highlightHintMsg">🟢 대상 페이지에서 결과가 초록으로 표시됩니다.</span>
+        <button class="sec" onclick="focusTargetWindow()">확인하기</button>
+      </div>
+
+      <div class="presets-row">
+        <span class="mut" style="font-size:12px;align-self:center">빠른 시작:</span>
+        <button class="preset-btn" onclick="addPreset(0)">↕→📋 스크롤 후 추출</button>
+        <button class="preset-btn" onclick="addPreset(1)">👆→⏳→📋 더보기 클릭 후 추출</button>
+        <button class="preset-btn" onclick="addPreset(2)">🪟 iframe 상세 추출</button>
+      </div>
+
+      <h3 style="font-size:13px;color:var(--mut);margin:14px 0 6px;font-weight:600">새 단계 추가</h3>
+      <div class="row" style="margin-bottom:6px">
+        <div style="flex:0 0 220px"><label>동작</label>
+          <select id="stAction" onchange="renderAddFields()">
+            <option value="extract">📋 목록 가져오기 (추출)</option>
+            <option value="read_clipboard">📎 클립보드 읽기 (실험적)</option>
+            <option value="fetch_image">🖼 바이너리 업로드 (img src 경유, 실험적)</option>
+            <option value="frame_extract">🪟 iframe 추출 (같은 출처 상세)</option>
+            <option value="frame_tour">🪟 iframe 전면 순회 (다중 상세)</option>
+            <option value="click">👆 클릭 (변형)</option>
+            <option value="type">✍ 텍스트 입력 (변형)</option>
+            <option value="scroll">↕ 스크롤 (변형)</option>
+            <option value="swipe">↔ 밀기/슬라이드 (변형)</option>
+            <option value="hover">🖱 호버 (변형)</option>
+            <option value="wait">⏳ 기다리기 (변형)</option>
+            <option value="drag">✋ 드래그 (변형)</option>
+          </select>
+        </div>
+      </div>
+      <div id="addFieldsContainer" class="field-grid"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" onclick="addStep()">단계 추가</button>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" onclick="replayAll()">전체 재생</button>
+        <span class="mut" id="replayMsg"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>최신 검증/추출 <span class="mut" id="calibResMeta"></span></h2>
+      <table id="calibResTable"></table>
+    </div>
+
+    <div class="card" id="blobResultCard" style="display:none">
+      <h2>바이너리 업로드 결과 <span class="mut">(fetch_image — 이미지 한정 아님, img src만 있으면 어떤 바이너리든)</span></h2>
+      <div id="blobResultBody"></div>
+    </div>
+
+    <div class="card">
+      <h2>레시피 저장</h2>
+      <div class="row">
+        <div><label>이름</label><input id="recName" placeholder="예: 랭킹 목록"></div>
+        <div><label>대상 호스트</label><input id="recHost" placeholder="m.news.nate.com"></div>
+        <button class="btn" onclick="saveRecipe()">레시피 저장</button>
+        <span class="mut" id="recMsg"></span>
+      </div>
+      <table id="recipeList"></table>
+    </div>
+  </section>
+
+  <!-- 사이트 -->
+  <section id="tab-site" class="tab">
+    <div class="card">
+      <h2 id="siteFormTitle">사이트 추가 <span class="mut" style="font-weight:400;font-size:12px">— 셀렉터 1개 간단 수집</span></h2>
+      <p class="d">셀렉터 1개로 바로 수집(빠름). <b>클릭·스크롤 등 여러 단계가 필요하면 → 교정 탭</b>에서 레시피를 만드세요.</p>
+      <div class="row">
+        <div><label>호스트네임</label><input id="tHost" placeholder="m.news.nate.com"></div>
+        <div><label>CSS 셀렉터</label><input id="tSel" placeholder='li a[href*="/view/"]'></div>
+        <div><label>필드(쉼표)</label><input id="tFields" value="text,href"></div>
+        <button class="btn" onclick="addTarget()">저장</button>
+        <button class="sec" onclick="clearSiteForm()">비우기</button>
+      </div>
+      <div id="tResult" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <h2>등록된 사이트</h2>
+      <table id="tTable"></table>
+    </div>
+  </section>
+
+  <!-- 데이터 -->
+  <section id="tab-data" class="tab">
+    <div class="card">
+      <h2>수집 데이터</h2>
+      <p class="d">북마크릿(사이트 등록 수집)과 교정·에이전트의 추출(extract)로 모은 데이터. 상품 하나가 한 줄인
+        표로 <b>CSV(엑셀)·JSON</b> 내려받기 — 아래 필터가 그대로 적용된다.</p>
+      <div class="row">
+        <div><label>사이트(선택)</label><input id="cTarget" placeholder="예: localhost"></div>
+        <div><label>op_id(선택)</label><input id="cOp" placeholder="op_..."></div>
+        <button class="btn" onclick="loadData()">조회</button>
+        <button class="sec" onclick="$('cOp').value='';$('cTarget').value='';loadData()">전체</button>
+        <button class="btn" id="exportCsv" onclick="exportData('csv')">⬇ CSV</button>
+        <button class="sec" id="exportJson" onclick="exportData('json')">⬇ JSON</button>
+      </div>
+      <table id="cTable"></table>
+    </div>
+  </section>
+
+  <!-- 로그 -->
+  <section id="tab-log" class="tab">
+    <div class="card">
+      <h2>서버 로그</h2>
+      <div class="row">
+        <button class="sec" onclick="loadLogs()">새로고침</button>
+        <span class="mut" id="logMeta"></span>
+      </div>
+      <pre id="logPre">(새로고침을 누르세요)</pre>
+    </div>
+  </section>
+
+</main>
+<script src="/ui/schema.js"></script>
+<script src="/ui/app.js"></script>
+</body>
+</html>

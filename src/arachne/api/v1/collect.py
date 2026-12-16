@@ -104,17 +104,21 @@ async def get_collected_stages(
 @router.get("/api/v1/sync.js")
 async def sync_delta_jsonp(
     op: str = Query(..., description="operator token (주체 머지 키)"),
+    target: str = Query(..., max_length=253, description="요청한 페이지의 호스트네임 — 그 사이트 데이터만"),
     since: str | None = Query(None, description="cursor: 이 ISO 시각 이후 델타만"),
     cb: str = Query("arachneSync", description="JSONP 콜백명"),
     repo: CollectionRepo = Depends(get_repo),
 ) -> Response:
-    """GET /api/v1/sync.js?op=&since=&cb= — CORS-free date-delta pull(specs/16 §7).
+    """GET /api/v1/sync.js?op=&target=&since=&cb= — CORS-free date-delta pull(specs/16 §7).
 
     서버=정본. since(cursor) 이후 수집 델타를 JSONP로 반환(connect-src/CORS 무관).
     클라 인터프리터가 콜백에서 site_id별 localStorage array 에 누적·cursor 갱신.
     """
     callback = cb if _CB_RE.match(cb) else "arachneSync"
-    delta = await repo.sync_delta(op, since)
+    # 로더는 받은 델타를 "이 페이지"의 localStorage 에 쌓는다 → 이 사이트(별칭 포함) 것만 준다.
+    # 다른 사이트에서 모은 데이터가 이 사이트의 저장소(그 사이트 JS 가 읽을 수 있음)로 넘어가지 않게.
+    site_id = await repo.resolve_site(target.lower(), auto=False)
+    delta = await repo.sync_delta(op, since, site_id=site_id) if site_id else []
     body = {"op": op, "since": since, "count": len(delta), "delta": delta}
     js = f"{callback}({json.dumps(body, ensure_ascii=False)});"
     return Response(content=js, media_type="application/javascript")

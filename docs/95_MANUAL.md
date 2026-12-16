@@ -2,7 +2,7 @@
 
 > Arachne를 **설치 → 테스트 → 빌드 → 기동 → 한 사이클 검증**까지 실행하는 실무 매뉴얼.
 > 모든 명령은 이 디렉터리(`ArachneControl/`) 기준. 툴체인은 **uv 전용**(OS 무관, 재현성).
-> 여기 적힌 명령은 실서버·실 네이트로 동작 확인된 것들이다(VERSION 1.3.0). 단, `-m live`
+> 여기 적힌 명령은 실서버·실 네이트로 동작 확인된 것들이다(VERSION 1.4.0). 단, `-m live`
 > 테스트는 실제 외부 사이트(Nate) 상태에 의존하므로 그쪽 CSP/마크업 변경 시 개별 실패할
 > 수 있다 — 그래서 완료 게이트(`scripts/verify.py`)에서 제외돼 있다(§1).
 
@@ -28,11 +28,16 @@ DB_URL="sqlite:////tmp/arachne.db" uv run uvicorn arachne.main:app --app-dir src
    가 뜬다(재연결되면 자동으로 사라짐). 상세: `docs/00_ARCHITECTURE.md` `D-csp-script-src`.
 3. **교정** — 라이브 제어 콘솔(액션 타임라인 → 추출 레시피). ← 실수집 핵심(아래 전용 절).
 4. **사이트** — 호스트+셀렉터+필드 등록/수정/삭제(레시피 없이 단순 collect 발행용).
-5. **데이터** — 수집 데이터 op_id 필터 조회.
+5. **데이터** — 수집 데이터 사이트·op_id 필터 조회 + **⬇ CSV·⬇ JSON** 내려받기(`GET /api/v1/collections/export`).
 6. **로그** — 서버 인메모리 로그.
 
 > 기본 흐름: ② 북마크릿 생성→북마크바 등록 → 대상 페이지에서 클릭 → ③ 교정에서 액션·추출
 > 레시피 작성·저장 → 이후 자동 수집 → ⑤ 데이터 확인. **북마크릿은 한 번만 등록하면 영구 사용.**
+> - 북마크릿에 든 것은 **서버 주소 + 북마크릿 ID(op, DB 에 저장)** 뿐이다(관리 토큰은 없음). 서버를 다시 켜도 그대로 쓴다.
+> - 다시 만들어야 하는 때: ① 서버 주소가 바뀜(포트 변경, 임시 터널 — 고정하려면 `PUBLIC_URL`) ② DB 를 지움
+>   ③ CSP 우회형만: 로더 코드가 북마크릿 안에 들어 있어 로더가 업데이트되면 다시 받는다.
+> - 재시작마다 바뀌는 것은 **관리 토큰**(관리 화면 `?token=`, MCP 등록 헤더)뿐 — `ADMIN_TOKEN` 으로 고정
+>   (한 줄 설치는 `~/.arachne/env` 에 자동으로 넣는다).
 > ※ **실 공개 사이트는 공개 URL(터널)이 필수** — 아래 "실 공개 사이트 사용" 절.
 
 아래는 자동화/CI·세부 운영을 위한 상세 매뉴얼이다.
@@ -145,8 +150,13 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
    결과 카드 아래 **"바이너리 업로드 결과"** 패널에 blob_id·content-type·크기·다운로드 링크가
    뜨고, 이미지면 미리보기까지 인라인 렌더된다.
    - 셀렉터는 필드 옆 **🎯 픽** 버튼으로 무장 후 **페이지 요소 클릭**(패턴 자동 캡처) 또는 직접 입력.
-     캡처되면 무장된 칸에 바로 채워지고, "창 열기"로 연 대상 창이면 관리자 화면으로 자동 포커스
-     복귀된다(Alt+Tab 불필요). 대상 창은 화면 오른쪽에 나란히 뜨고 재사용된다.
+     캡처되면 무장된 칸에 바로 채워지고 대상 페이지의 픽 모드는 자동으로 꺼진다.
+   - 대상은 **새 탭에서 열기**로 연다(팝업 창엔 북마크바가 없어 북마크릿을 못 누름). 연결 전에는
+     교정 카드에 **연결 안내**(이 op 의 북마크릿 버튼 포함)가 보이고, 🟢 연결되면 접힌다.
+   - **📱 모바일 창으로**: 연결된 뒤 크기(iPhone·Galaxy·태블릿)를 골라 누르면 대상 탭에 파란 버튼이
+     뜬다 → 클릭하면 그 크기의 창이 열리고 연결이 그 창으로 넘어간다(같은 출처라 로더 주입 가능).
+     폭만 모바일이고 UA 는 데스크톱 — UA 로 모바일 페이지를 주는 사이트는 개발자 도구 기기 모드.
+     CSP 우회형 연결은 넘길 수 없다.
 3. 단계마다 **[테스트]** → 그 액션만 실행, **행위 검증**(요소 수·DOM 변화 등) 표시. 추출 계열
    액션은 대상 페이지에서 매칭 요소가 **초록으로 하이라이트**되고, "결과가 대상 페이지에
    표시됨" 안내 배너의 **[확인하기]**로 그 창을 바로 볼 수 있다.
@@ -163,9 +173,13 @@ ADMIN_TOKEN="$(openssl rand -hex 16)" DB_URL="sqlite:////tmp/arachne.db" \
 - **`frame_tour`**: 상세 URL 여러 개를 **전면(전체화면) iframe 하나**로 차례 이동하며 각각 추출
   (`POST /agent/action`, `{"action":"frame_tour","urls":[…],"selector":"h1","fields":["text"],"dwell_ms":…}`).
   실측: 북마크릿 1회로 실 m.news.nate.com 최신뉴스 상위 10개를 전면 순회하며 본문 획득(`tests/e2e/test_live_nate_bookmarklet.py`, `-m live`).
+- 실패는 실패로 알린다: 상세 페이지가 4xx/5xx 면 `ok:false, error:"http_<코드>"`(Navigation Timing 의
+  `responseStatus` — 지원 안 하는 브라우저는 판정 생략). `frame_tour` 전체 `ok` 는 한 페이지라도 성공했을 때만 true.
+- 연습: 튜토리얼 상점의 상품 링크가 실제 상세 페이지(`/tutorial/item/1`~`10`, 제목 `h1.title`·가격 `.price`)다.
 - 상세: [`docs/specs/22_frame_extract.md`](specs/22_frame_extract.md).
 
-보안 경계: 교정 액션은 **화이트리스트만**(`click/drag/scroll/hover/wait/swipe/type/extract/read_clipboard/fetch_image/frame_extract/frame_tour`),
+보안 경계: 교정 액션은 **화이트리스트만**(`click/drag/scroll/hover/wait/swipe/type/extract/read_clipboard/fetch_image/frame_extract/frame_tour`
++ MCP 전용 읽기 `observe` — 페이지 구조·셀렉터 후보 요약, 타임라인엔 없음),
 `script`(eval) 금지 — `type`도 텍스트를 값으로만 입력칸에 채울 뿐 코드를 실행하지 않는다.
 `read_clipboard`(실험적)는 clipboard-read 권한 사전 승인 + 호출 시점 탭 포커스가 둘 다
 있어야만 동작 — 둘 다 브라우저가 강제하는 조건이라 자동화로 우회 불가.
@@ -192,7 +206,7 @@ MCP `run_recipe`도 발행 시점에 각 step을 이 화이트리스트로 **재
 | **`/agent/loader.js?op=`** | `op`를 화이트리스트 정규화(`op_<hex>`) — 반사형 JS 인젝션 차단 | 비정상 op는 `unknown` 폴백 |
 | **기동 자동 복구** | 재시작 시 `received`에 멈춘 수집을 자동으로 `stored` 전이(무손실) | 수동 `/admin/reprocess`도 유지 |
 | **큐 포화** | 드롭 시 `/status.queue_dropped` 카운터 증가(관측), 데이터는 `received` 보존 | 0 초과면 워커 적체 신호 |
-| **MCP 가드** | host allowlist(기본 거부)·동시성 상한·rate·TTL + 좀비 슬롯 자동 청소 | `domain/mcp_policy.py` 상수 |
+| **MCP 가드** | host allowlist(기본 `localhost,127.0.0.1,::1` 만 — `MCP_HOST_ALLOWLIST`, 빈 값=전부 거부)·동시성 상한·rate·TTL + 좀비 슬롯 자동 청소 | `domain/mcp_policy.py` 상수 |
 | **Rate-limit** | 전 엔드포인트 분당 상한(기본 600, `op` 쿼리파라미터 우선 키) | `RATE_LIMIT_PER_MINUTE=0`으로 비활성 |
 | **데이터 보존정책** | 기본 무제한 보존(`RETENTION_DAYS=0`). `N>0` 설정 시 `N`일 지난 수집 데이터 자동 정리 | 수동 `POST /admin/retention/purge?days=N` |
 | **`/metrics`** | Prometheus 텍스트 노출 형식으로 카운터 6종+build_info 재노출(공개) | `/status`와 같은 소스 |
@@ -240,11 +254,13 @@ uv run python scripts/verify.py
 
 게이트가 검사하는 것(`scripts/units.json` + AST 사실검사):
 - `units` 의 모듈 파일 존재(스킵 금지) · `golden_tests` GT-id 라벨 추적성 · GT 매핑 깊이
-- `pytest` exit 0 · `ruff check` exit 0 · `mypy` exit 0 · `bun test`(JS 단위) exit 0
+- `pytest` exit 0 · `ruff check` exit 0 · `mypy` exit 0 · `tsc`(로더·UI 타입 검사) · `bun test`(JS 단위) exit 0
+  (bun 이 없으면 JS 단계는 skip)
 - assert 밀도 ≥ `min_assert_count` · 약한-단언 린트(GT 테스트가 강단언 보유)
 - **보안 사실검사**(AST): 엔드포인트 인증 가드 · 인증 secure-by-default · HMAC 死코드 부재 ·
   토큰 클라 비유출 · WebUI 토큰 영속 · MCP allowlist/scriptless/동시성 가드
-- 생성물 신선도(`commands.d.ts`·`loader.v2.js`·`loader.v2.iife.js` 빌드 최신)
+- 생성물 신선도(`commands.d.ts`·`loader.v2.js`·`loader.v2.iife.js`·`ui/ts/actions.gen.d.ts`·`ui/schema.js`·`ui/app.js` 빌드 최신)
+- large(e2e) 테스트 수 ≤ 25(`docs/TESTING.md` §3)
 
 `✅ VERIFY OK` + exit 0 이면 DoD 충족. 그 전에 VERSION 승격·done 선언 금지.
 
@@ -293,7 +309,7 @@ uv run pytest tests/e2e/test_e2e_mcp_server.py -v   # GT-mcp-server — 실 mcp 
 ### Golden Test 지도
 | GT | 범위 | 위치 |
 |---|---|---|
-| GT-1·2·3·loss·seed | v1 발행·수신·멱등·무손실·이음새 | `tests/unit`·`tests/integration` |
+| GT-1·2·3·loss·seed | v1 발행·수신·멱등·무손실·이음새 | `tests/integration` |
 | GT-loader·register·correlate | 식별(op_id·client_id) | `tests/integration/test_identity.py` |
 | GT-E2E | v1 실브라우저 한 사이클 | `tests/e2e/test_e2e_cycle.py` |
 | GT-cors | CORS 가드(credentials=False) | `tests/integration/test_cors.py` |
@@ -304,25 +320,33 @@ uv run pytest tests/e2e/test_e2e_mcp_server.py -v   # GT-mcp-server — 실 mcp 
 
 ---
 
-## 3. v2 클라이언트 빌드 (loader.v2.js · loader.v2.iife.js)
+## 3. 브라우저 쪽 빌드 (로더 · 관리 UI)
 
-`loader.ts`(인터프리터)를 수정했을 때만 재빌드. **산출물 둘 다 체크인**한다.
+`loader.ts`(인터프리터)나 관리 UI(`src/arachne/ui/ts/`)를 수정했을 때 재빌드. **산출물은 체크인**하고, 게이트가
+원본과 같은지 검사한다(다르면 실패).
 
 ```bash
+bun install --frozen-lockfile   # 개발 의존성(happy-dom·typescript, 최초 1회)
 bash scripts/build_client.sh
 ```
-순서: `gen_dts.py`(순수 파이썬 → `commands.d.ts`) → `ts/`에 복사 → `bun build` ES2017 **ESM**
-`src/arachne/client/loader.v2.js`(`<script src>` 서빙용) → `bun build` ES2017 **IIFE**
-`src/arachne/client/loader.v2.iife.js`(CSP 우회형 인라인 북마크릿 임베딩용, D-csp-script-src).
+| 산출물 | 원본 | 방법 |
+|---|---|---|
+| `client/loader.v2.js`(ESM) · `loader.v2.iife.js`(IIFE, CSP 우회형 북마크릿) | `client/ts/loader.ts`·`actions.ts`·`dom_utils.ts` | `bun build` |
+| `ui/ts/actions.gen.d.ts` | `domain/actions.py`(Pydantic) | `scripts/gen_ui_types.py` |
+| `ui/schema.js`·`ui/app.js` | `ui/ts/schema.ts`·`app.ts` | `tsc`(스크립트 모드 — 인라인 핸들러가 전역 함수를 쓴다) |
+
 **v1 `loader.js`는 절대 덮어쓰지 않는다.**
 
-### 타입 교차검증(선택, dev/CI)
-```bash
-cd src/arachne/client/ts
-bunx -p typescript@5 tsc --noEmit --strict --target ES2017 --lib DOM,ES2017 --moduleResolution node loader.ts
-rm -rf node_modules bun.lock     # 임시 산출물 정리
-```
-Pydantic 커맨드를 바꾸면 `commands.d.ts` 가 달라지고, 인터프리터가 drift 시 **tsc 컴파일 실패로 적발**된다.
+### 기능과 화면의 경계
+기능(수집·교정·재생·저장·내보내기)은 전부 서버 API 에 있고, 관리 UI 는 그 API 의 클라이언트다. 같은 기능을 MCP
+에이전트·스크립트가 UI 없이 쓴다. 레시피 재생도 서버 한 곳(`POST /agent/replay`, MCP `run_recipe` 와 같은
+`domain.actions.parse_steps`)이다. UI 의 액션 입력 칸 정의(`ui/ts/schema.ts`)는 화면 전용이지만 `toPayload` 가
+생성 타입(`actions.gen.d.ts`)에 묶여 있어, 서버 모델과 어긋나면 `tsc`(게이트)가 실패한다.
+
+### 타입 검사(게이트에 포함)
+`tsc -p src/arachne/client/ts/tsconfig.json`(로더, 엄격) · `tsc -p src/arachne/ui/ts/tsconfig.json`(UI 칸 정의, 엄격)
+· `tsconfig.app.json`(UI 앱, 기본 검사 + 출력). 인라인 핸들러 이름(`onclick="makeOp()"`)은 tsc 가 못 보므로
+`ui/ts/handlers.test.ts` 가 배포 스크립트의 전역 함수와 맞춘다.
 
 ---
 
@@ -344,10 +368,14 @@ uv run uvicorn arachne.main:app --app-dir src --host 127.0.0.1 --port 8137 --log
 로 지정하면 자동 분기(`specs/30`). SQLite와 동일 인터페이스라 코드 변경 불필요.
 
 **옵션 MCP 서버(에이전트 제어, `specs/18`):** `uv sync --extra mcp`(mcp SDK 설치) 후
-`ENABLE_MCP=1`로 기동하면 같은 프로세스·같은 포트의 `/mcp`에서 MCP 도구(list_recipes·
-run_recipe·get_result·connect·action·disconnect)가 노출된다. 기본 OFF(에이전트 제어 표면은
-노출 자체를 최소화). host allowlist(`MCP_HOST_ALLOWLIST`, `domain/mcp_policy.py`)가 기본
-거부이므로 실사용 전 반드시 설정.
+`ENABLE_MCP=1`로 기동하면 같은 프로세스·같은 포트의 `/mcp`에서 MCP 도구(list_sessions·list_recipes·
+run_recipe·get_result·connect·action·disconnect)가 노출된다(`action` 의 `observe` 로 페이지 구조·셀렉터 후보 조회). 기본 OFF(에이전트 제어 표면은
+노출 자체를 최소화). **제어할 수 있는 사이트 호스트는 `MCP_HOST_ALLOWLIST`(쉼표 구분)** — 기본은
+내 컴퓨터 주소(`localhost,127.0.0.1,::1`)만이라 튜토리얼 샘플 상점은 바로 되고, 공개 사이트는 여기에 적어야
+에이전트가 제어한다(예: `MCP_HOST_ALLOWLIST=localhost,127.0.0.1,::1,shop.example.com`). 빈 값이면 전부 거부.
+`connect` 는 그 탭이 마지막으로 수집을 보낸 주소의 호스트로 묶이고(목록 밖이면 connect 에서 바로 거부),
+동작·`run_recipe` 마다 이 목록을 검사한다. `run_recipe` 는 저장된 탐색 단계 뒤에 저장된 추출을 붙여 실행한다.
+`list_recipes` 는 `site_id` 없이 부르면 전체 목록(각 행에 `host`)을 준다. `arachne info` 가 현재 허용 목록을 보여 준다.
 ```bash
 uv sync --extra mcp
 ENABLE_MCP=1 uv run uvicorn arachne.main:app --app-dir src --port 8137
@@ -356,6 +384,9 @@ ENABLE_MCP=1 uv run uvicorn arachne.main:app --app-dir src --port 8137
 - `/health` 200, lifespan이 DB 초기화 → **기동 자동 복구**(`received` 정체분 → `stored`) →
   백그라운드 워커 기동 순으로 수행.
 - 기동 시 콘솔에 `🔑 Arachne WebUI: …/ui?token=<토큰>` 배너 출력(자동 인증 진입점).
+- **관리 UI 끄기(헤드리스):** `ENABLE_UI=0` 또는 `arachne serve --no-ui` — `/ui` 가 404 가 되고 서버는 API·MCP 만
+  준다(에이전트·스크립트 전용 운영). 기능·데이터는 그대로, 기동 배너는 관리 토큰만 출력. `/status` 의 `ui_enabled`
+  로 확인. 튜토리얼 샘플 상점(`/tutorial/shop.html`)은 UI 와 무관하게 남는다(에이전트 연습 대상).
 - 종료는 **해당 PID만** kill(다른 프로세스 오인 종료 금지).
 
 ---
@@ -445,5 +476,5 @@ curl -s $B/agent/operators -H "X-Admin-Token: $T"
 ## 8. 참조
 - 전체 구조·결정: `docs/00_ARCHITECTURE.md`
 - v2 커맨드 계약: `docs/specs/16_commands.md`
-- 테스트 정책: `docs/specs/07_testing.md` · E2E 시나리오: `tests/e2e`·`tests/integration`
+- 테스트 정책: `docs/specs/07_testing.md` · 크기·예산 규격: `docs/TESTING.md` · E2E 시나리오: `tests/e2e`·`tests/integration`
 - 변경 이력: `CHANGELOG.md`

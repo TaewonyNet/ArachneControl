@@ -73,7 +73,7 @@ ALLOWED_ACTIONS = frozenset({
 })
 ```
 > 위 스니펫은 `frame_extract` 도입 시점의 스냅샷(당시 목록)이다 — 이후 `frame_tour`·`type`·
-> `read_clipboard`·`fetch_image`가 추가돼 현재 `ALLOWED_ACTIONS`는 12종이다. 최신 전체 목록은
+> `read_clipboard`·`fetch_image`·`observe`가 추가돼 현재 `ALLOWED_ACTIONS`는 13종이다. 최신 전체 목록은
 > `specs/17` §2(액션 표) 또는 `domain/actions.py`를 참조.
 
 - `parse_action`은 변경 없음(discriminated union이 자동으로 새 분기를 검증).
@@ -113,7 +113,9 @@ function executeFrameExtract(spec) {
   ifr.onload = function () {
     try {
       var doc = ifr.contentDocument;
-      var items = extractItems(spec.selector, spec.fields);   // 기존 dom_utils.ts 재사용
+      var herr = frameHttpError(ifr.contentWindow);   // 4xx/5xx 면 "http_<코드>"
+      if (herr) { finish({ ok: false, url: targetUrl.href, error: herr }); return; }
+      var items = extractItems(spec.selector, spec.fields, doc);   // 기존 dom_utils.ts 재사용
       finish({ ok: true, url: targetUrl.href, count: items.length, items: items.slice(0, 40) });
     } catch (e) {
       finish({ ok: false, url: targetUrl.href, error: String(e) });
@@ -129,16 +131,18 @@ function executeFrameExtract(spec) {
 
 - `extractItems`는 `dom_utils.ts`에 이미 존재(`specs/17` 구현) — **재사용**, 신규 추출 로직 불필요.
 - `sendActionResult`도 기존 함수 재사용(`specs/17` §3과 동일한 `verify` 회신 규약).
-- **결과가 `collect`로 자동 승격되지는 않는다** — `frame_extract`는 `action-result`로만 회신한다
-  (다른 terminal 액션인 `extract`와 동일 패턴). 실수집(레시피 재생)에 편입하려면 `specs/17` §5의
-  레시피 steps에 `frame_extract`를 포함시키고, 재생 파이프에서 마지막 결과를 `collect` 페이로드로
-  변환하는 기존 로직을 그대로 태운다(별도 신규 파이프 불필요 — `extract`가 이미 하는 일과 동형).
+- **HTTP 오류 판정:** iframe 문서의 Navigation Timing `responseStatus`가 400 이상이면 `ok:false, error:"http_<코드>"`
+  (`frameHttpError`) — 없는 상세 페이지를 "성공 0건"으로 알리지 않는다. `responseStatus`를 지원하지 않는 브라우저는 판정 생략.
+- **결과는 `collections`에 저장되지 않는다** — `frame_extract`/`frame_tour`는 `action-result`로만 회신한다
+  (세션의 최신 결과). 서버가 데이터 탭에 저장하는 건 `extract` 회신뿐이다(`specs/17 §4`, `calibrate.py:_save_extract`).
+  레시피에 넣어 재생할 수는 있지만, 그 결과를 수집 데이터로 남기는 파이프는 아직 없다.
 
 ## 4. 행위 검증 (`specs/17` §3 확장)
 
 | action | 검증 신호 |
 |---|---|
-| `frame_extract` | `ok`(성공 여부) · `count`(추출 요소 수) · `items`(상위 40건) · `error`(`cross_origin_blocked`\|`invalid_url`\|`timeout`\|기타) |
+| `frame_extract` | `ok`(성공 여부) · `count`(추출 값 수) · `items`(상위 40건) · `error`(`cross_origin_blocked`\|`invalid_url`\|`timeout`\|`http_<코드>`\|기타) |
+| `frame_tour` | `ok`(**한 페이지라도 추출에 성공했을 때만** true) · `total` · `done` · `results[]`(최대 40, 각 `{url, ok, count, items(상위 8)}` 또는 `{url, ok:false, error}`) |
 
 ## 5. UI (`교정` 탭 — `specs/17` §6 확장)
 
@@ -151,15 +155,14 @@ function executeFrameExtract(spec) {
 
 ## 6. 보안 (`specs/17` §0, `specs/18` §0과 동일선상)
 
-- **same-origin 강제는 클라이언트뿐 아니라 서버 검증도 추가**: `POST /agent/action`에서
-  `frame_extract`의 `url`이 이 op의 최근 `client_meta.url` origin과 다르면 422 거부(방어 심층화 —
-  클라 검증 우회 시나리오 대비). 구현: `parse_action` 통과 후 `enqueue_action`에서 origin 체크 1줄 추가.
+- **same-origin 강제는 클라이언트뿐 아니라 서버 검증도 추가**: `frame_extract`의 `url`(`frame_tour`는 `urls` 각각)이
+  이 op의 최근 `client_meta.url` origin과 다르면 거부(방어 심층화 — 클라 검증 우회 시나리오 대비). 판정은
+  `domain/actions.py:frame_origin_violation` 하나 — HTTP `POST /agent/action`·`POST /agent/replay`(422)와
+  MCP `action`·`run_recipe`(`MCPPolicyError`)가 공유. 최근 url을 모르면(수집 이력 없음) 통과 — 클라 검증에 맡긴다.
 - `script`/`eval`과 달리 `frame_extract`는 **화이트리스트 셀렉터/필드 추출만 수행**하므로
   `specs/17` §0의 "script 금지" 경계를 벗어나지 않는다(임의 코드 실행 없음).
-- MCP 표면(`specs/18`) 편입은 **이번 스펙 범위 밖**(v1은 WebUI 교정 탭 전용). 필요 시 후속 스펙에서
-  `arachne.action(op, {action:"frame_extract",...})`를 S1 화이트리스트에 추가하는 것으로 충분
-  (`ALLOWED_ACTIONS`에 이미 포함되므로 MCP 어댑터 쪽 코드 변경 없이 자연 통과 — `check_mcp_no_script`
-  게이트는 `script`만 배제하므로 영향 없음, 확인 필요).
+- MCP 표면(`specs/18`): `ALLOWED_ACTIONS`에 포함되므로 MCP `action`/`run_recipe`로도 그대로 도달한다(별도 필터 없음).
+  서버측 origin 검사는 위와 같은 함수로 MCP 경로에도 적용된다. `check_mcp_no_script` 게이트는 `eval`류 토큰만 본다.
 
 ## 7. Golden Test
 
@@ -168,8 +171,8 @@ function executeFrameExtract(spec) {
 - **GT-frame-timeout**: 로드되지 않는 URL(또는 mock 지연) → `wait_ms` 경과 후 `ok:false, error:"timeout"`.
 - **GT-frame-session-alive**: `frame_extract` 실행 전후로 `GET /agent/session`의 `connected`가
   **`true`로 유지**됨을 단언(이 스펙의 존재 이유 — 세션 비단절이 핵심 계약).
-- **GT-frame-recipe**: `frame_extract`를 포함한 레시피 저장 → 재생 → `collect` 비콘 도달(기존
-  `GT-recipe`/`GT-pipe`와 동형 라운드트립에 새 액션 1종 추가).
+- **GT-frame-recipe**(`tests/integration/test_frame_extract.py`): `frame_extract`를 포함한 레시피 저장 → 재로딩 시 단계 무결 보존.
+  (재생 후 `collect` 도달은 검증하지 않는다 — 위 §3대로 frame 결과는 수집 데이터로 저장되지 않음.)
 
 ## 8. `frame_tour` — 전면(전체화면) iframe 다중페이지 순회 (v1.1.0)
 
@@ -190,6 +193,7 @@ class FrameTourAction(BaseModel):
   전면 iframe 하나를 만들고, `urls`를 순차로 `ifr.src`에 대입(최상위 문서 불변) → 로드 대기
   (about:blank 초기 onload 무시) → `extractItems(selector, fields, doc)` → `dwell_ms` 표시 →
   다음. 전부 끝나면 iframe 제거 후 `sendActionResult("frame_tour", {ok, total, done, results[]})`.
+  각 상세도 `http_<코드>` 판정(§3). 전체 `ok`는 한 항목이라도 `ok:true`일 때만.
   각 url은 `frame_extract`와 동일한 same-origin 검증(불일치는 그 항목만 `cross_origin_blocked`).
 - **서버(`POST /agent/action`)**: `urls` **각각**을 op의 최근 client_meta.url origin과 대조(§6 동일).
 - **결과**: `results[i] = {url, ok, count, items}` — 상세별 추출. 세션 비단절은 `frame_extract`와 동일.

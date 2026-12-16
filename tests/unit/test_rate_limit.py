@@ -5,15 +5,18 @@ from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from arachne.adapters.rate_limit import RateLimitMiddleware
+import pytest
+
+from arachne.adapters.rate_limit import RateLimitMiddleware, client_ip
 
 
-def _build_app(limit_per_minute: int, on_limited=None) -> Starlette:
+def _build_app(limit_per_minute: int, on_limited=None, ip_multiplier: int = 5) -> Starlette:
     async def ok(request):
         return PlainTextResponse("ok")
 
     app = Starlette(routes=[Route("/x", ok), Route("/health", ok)])
-    app.add_middleware(RateLimitMiddleware, limit_per_minute=limit_per_minute, on_limited=on_limited)
+    app.add_middleware(RateLimitMiddleware, limit_per_minute=limit_per_minute, on_limited=on_limited,
+                       ip_multiplier=ip_multiplier)
     return app
 
 
@@ -58,3 +61,27 @@ def test_rate_limit_op_key_isolated_from_ip_GT_ratelimit():
     assert client.get("/x?op=op_a").status_code == 200
     assert client.get("/x?op=op_a").status_code == 429, "같은 op가 상한 초과인데 통과됨"
     assert client.get("/x?op=op_b").status_code == 200, "다른 op인데 같은 버킷을 공유함"
+
+
+def test_rate_limit_random_op_still_counted_per_ip_GT_ratelimit():
+    """GT-ratelimit: 요청마다 ?op= 를 바꿔도(우회 시도) 같은 IP 버킷(상한 × ip_multiplier)에 걸린다."""
+    app = _build_app(1, ip_multiplier=3)
+    client = TestClient(app)
+    codes = [client.get(f"/x?op=op_rand{i}").status_code for i in range(4)]
+    assert codes == [200, 200, 200, 429]
+
+
+@pytest.mark.parametrize(
+    ("peer", "headers", "ip"),
+    [
+        ("203.0.113.9", {}, "203.0.113.9"),
+        ("127.0.0.1", {"cf-connecting-ip": "198.51.100.7"}, "198.51.100.7"),      # cloudflared 터널
+        ("::1", {"x-forwarded-for": "198.51.100.8, 10.0.0.1"}, "198.51.100.8"),   # 로컬 리버스 프록시
+        ("203.0.113.9", {"cf-connecting-ip": "1.2.3.4"}, "203.0.113.9"),          # 외부가 보낸 헤더는 무시
+        ("127.0.0.1", {"cf-connecting-ip": "not-an-ip"}, "127.0.0.1"),            # 형식이 틀리면 무시
+        (None, {}, "unknown"),
+    ],
+)
+def test_client_ip_trusts_proxy_headers_only_from_loopback_GT_ratelimit(peer, headers, ip):
+    """GT-ratelimit: 터널·프록시 헤더는 루프백에서 온 요청일 때만 믿는다(위조 방지)."""
+    assert client_ip(peer, headers) == ip

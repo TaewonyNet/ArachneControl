@@ -2,6 +2,7 @@ import json
 from typing import Any, ClassVar
 from pydantic import field_validator, AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from arachne.domain.mcp_policy import DEFAULT_HOSTS as DEFAULT_MCP_HOSTS
 
 
 class Settings(BaseSettings):
@@ -55,8 +56,16 @@ class Settings(BaseSettings):
     # host allowlist가 기본 거부라도 노출 자체를 최소화하는 게 secure-by-default).
     # arachne[mcp] extra(mcp SDK) 미설치 시 True여도 경고 로깅 후 자동 skip(기동 크래시 금지).
     ENABLE_MCP: bool = Field(default=False, validation_alias=AliasChoices("ARACHNE_ENABLE_MCP", "ENABLE_MCP"))
+    # MCP 로 제어할 수 있는 사이트 호스트(쉼표 구분). 기본은 내 컴퓨터 주소만 — 공개 사이트는 여기에
+    # 적어야 에이전트가 제어한다(예: `localhost,127.0.0.1,::1,shop.example.com`). 빈 값이면 전부 거부.
+    MCP_HOST_ALLOWLIST: str = Field(
+        default=DEFAULT_MCP_HOSTS,
+        validation_alias=AliasChoices("ARACHNE_MCP_HOST_ALLOWLIST", "MCP_HOST_ALLOWLIST"),
+    )
+    # 관리 WebUI(/ui). 끄면 서버는 API·MCP 만(헤드리스 — 에이전트·스크립트로만 쓸 때). 기능은 그대로다.
+    ENABLE_UI: bool = Field(default=True, validation_alias=AliasChoices("ARACHNE_ENABLE_UI", "ENABLE_UI"))
 
-    @field_validator("DISABLE_AUTH", "DISABLE_TUNNEL", "ENABLE_TUNNEL", "RATE_LIMIT_ENABLED", "ENABLE_MCP", mode="before")
+    @field_validator("DISABLE_AUTH", "DISABLE_TUNNEL", "ENABLE_TUNNEL", "RATE_LIMIT_ENABLED", "ENABLE_MCP", "ENABLE_UI", mode="before")
     @classmethod
     def parse_bool_flag(cls, v: Any) -> bool:
         """빈 문자열/None/공백을 False로 정규화.
@@ -136,20 +145,32 @@ class Settings(BaseSettings):
     @field_validator("TARGETS", mode="before")
     @classmethod
     def parse_targets(cls, v: Any) -> str | dict[str, Any]:
-        """Parses TARGETS JSON string if provided."""
+        """TARGETS JSON 객체 문자열(`{"호스트": ...}`)을 dict 로. 비어 있으면 {}.
+
+        해석할 수 없는 값은 {}(대상 없음)로 두되 경고를 남긴다 — 조용히 비면 "왜 수집이 안 되지"를
+        찾기 어렵다(specs/05).
+        """
+        import logging as _logging
+        if isinstance(v, dict):
+            return {str(k): val for k, val in v.items()}
+        if v is None:
+            return {}
         if isinstance(v, str):
             val = v.strip()
             if not val:
                 return {}
-            if val.startswith("{") and val.endswith("}"):
-                try:
-                    parsed = json.loads(val)
-                    if isinstance(parsed, dict):
-                        return {str(k): val for k, val in parsed.items()}
-                except json.JSONDecodeError:
-                    pass
-        if isinstance(v, dict):
-            return {str(k): val for k, val in v.items()}
+            try:
+                parsed = json.loads(val)
+            except json.JSONDecodeError as e:
+                _logging.getLogger("arachne.config").warning(
+                    "TARGETS 를 JSON 으로 읽지 못해 무시함(대상 없음으로 기동): %s", e.msg
+                )
+                return {}
+            if isinstance(parsed, dict):
+                return {str(k): item for k, item in parsed.items()}
+        _logging.getLogger("arachne.config").warning(
+            "TARGETS 는 JSON 객체여야 함(예: {\"shop.example.com\": {}}) — 무시함(대상 없음으로 기동)"
+        )
         return {}
 
 

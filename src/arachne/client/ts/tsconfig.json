@@ -1,0 +1,14 @@
+{
+  "//": "로더 타입 검사 전용(bun build 는 타입을 보지 않는다). verify.py 가 tsc -p 로 돌린다. 테스트 파일은 bun 이 따로 돌린다.",
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2017",
+    "lib": ["es2017", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": [],
+    "skipLibCheck": true
+  },
+  "files": ["loader.ts"]
+}

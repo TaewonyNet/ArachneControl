@@ -40,7 +40,7 @@
 > 바인딩 포트로 예약한 표준 변수다. `Settings.ARACHNE_PORT`는 반드시 `ARACHNE_PORT`
 > 환경변수만 읽어야 한다(pydantic AliasChoices에 `PORT` 포함 금지).
 
-## 3. Cloudflare Try-Tunnel (모드 3) — 백그라운드 실행
+## 3. Cloudflare Try-Tunnel (§1 모드 [2]) — 백그라운드 실행
 
 ### 3-1. 시작 조건
 - `PUBLIC_URL == ""` AND `ENABLE_TUNNEL == True` AND `DISABLE_TUNNEL == False`
@@ -72,9 +72,9 @@ else:                                                     # [3] 기본/kill-swit
 
 yield  # 서버 즉시 ready
 
-# lifespan 종료:
-await _tunnel.stop()
+# lifespan 종료(워커 정리 뒤):
 if tunnel_task: tunnel_task.cancel()
+await _tunnel.stop()
 ```
 
 ### 3-3. `TunnelManager` 공개 인터페이스
@@ -121,8 +121,8 @@ class TunnelManager:
 | `"pending"` | 백그라운드 탐지 진행 중 | 연결 중… 스피너 |
 | `"connected"` | trycloudflare URL 확보됨 | 🟢 공개 URL 링크+복사 버튼 |
 | `"static"` | `PUBLIC_URL`로 설정됨 | 🟢 사용자 지정 URL 링크+복사 버튼 |
-| `"disabled"` | `DISABLE_TUNNEL=true` (의도적) | ⚪ 로컬 전용 배지 (오류 아님) |
-| `"missing"` | cloudflared 미설치 | 🟡 cloudflared 없음 안내 |
+| `"disabled"` | 기본(터널 미사용) 또는 `DISABLE_TUNNEL=true` (의도적) | ⚪ 로컬 전용 배지 (오류 아님) |
+| `"missing"` | cloudflared 미설치 또는 실행 실패 | 🟡 cloudflared 없음 안내 |
 | `"timeout"` | URL 탐지 타임아웃 | 🟡 터널 연결 실패 안내 |
 
 `"pending"` → 일정 시간 후 `"connected"` 또는 `"timeout"/"missing"`으로 전이.
@@ -131,11 +131,12 @@ class TunnelManager:
 
 | 소비처 | 설명 |
 |---|---|
-| **기동 로그** | `PUBLIC_URL`·`DISABLE_TUNNEL` 결정 즉시 출력. 모드 3은 백그라운드 완료 시 출력. |
+| **기동 로그** | `PUBLIC_URL`·로컬 전용 결정 즉시 출력. 임시 터널은 백그라운드 완료 시 출력. |
 | **`/status`** | `base_url: str \| null`, `tunnel_mode: str` 두 필드 추가. |
+| **MCP Host 검사** | `/mcp`의 Host/Origin 허용 목록에 `PUBLIC_URL`·현재 `base_url` 호스트를 요청마다 포함(`adapters/mcp/host_gate.py`, `specs/18`). |
 | **`GET /agent/loader.js`** | `SERVER_URL` 치환: `app.state.base_url` 우선, 없으면 요청 origin 폴백(현 동작 유지). 구체 구현은 §5-A 참조. |
 | **WebUI 현황 탭** | `tunnel_mode`로 상태 배지 구분(§4 표). `pending`이면 폴링 갱신. 구체 구현은 §5-B 참조. |
-| **북마크릿 생성** | `install.html` 서버 URL 기본값을 `base_url`로 채움. `null`이면 빈 값. |
+| **북마크릿 생성** | `POST`/`GET /agent/operators`가 `_server_origin()`(아래 §5-A)으로 북마크릿 서버 주소를 채움. `install.html`은 정적 안내문뿐. |
 
 ### §5-A. `GET /agent/loader.js` SERVER_URL 치환 — `api/v1/identity.py`
 
@@ -153,7 +154,7 @@ def _server_origin(request: Request) -> str:
 - `null`(모드 2·3 pending/timeout)이면 기존 동작(request.base_url) 유지.
 - **테스트:** GT-loader-baseurl — `app.state.base_url` 설정 시 `/agent/loader.js` 응답 body에 해당 origin 포함 단언.
 
-### §5-B. WebUI 현황 탭 tunnel_mode 배지 — `api/v1/admin.py`
+### §5-B. WebUI 현황 탭 tunnel_mode 배지 — `src/arachne/ui/ts/app.ts`(→ `ui/app.js`)
 
 `loadOverview()` 함수 내에서 `/status` 응답의 `tunnel_mode`와 `base_url`을 읽어 배지 표시:
 
@@ -183,20 +184,22 @@ CSS 클래스 `.badge`, `.badge.ok`, `.badge.warn`, `.badge.muted`는 기존 스
 ## 6. 기동 로그 예시
 
 ```
-# 모드 1 — PUBLIC_URL 설정
+# [1] PUBLIC_URL 설정
 INFO  🌐 공개 URL(사용자 지정): https://arachne.example.com
-INFO  WebUI: https://arachne.example.com/ui?token=<TOKEN>
+🔑 Arachne WebUI:  https://arachne.example.com/ui?token=<TOKEN>   ← print(콘솔 전용, specs/08 §5)
 
-# 모드 2 — DISABLE_TUNNEL
-INFO  터널 비활성(DISABLE_TUNNEL) — 로컬 전용.
+# [3] 기본(로컬 전용) / DISABLE_TUNNEL kill-switch
+INFO  터널 미사용(기본) — 로컬 전용. 임시 공개 HTTPS는 ENABLE_TUNNEL=1.
+INFO  터널 비활성(DISABLE_TUNNEL kill-switch가 ENABLE_TUNNEL보다 우선) — 로컬 전용.
 
-# 모드 3 — 백그라운드 터널 (서버 기동 즉시 ready)
-INFO  서버 ready. 터널 연결 백그라운드 진행 중…
+# [2] ENABLE_TUNNEL — 백그라운드 터널 (서버 기동 즉시 ready)
+INFO  서버 ready. cloudflared 임시 터널 연결 백그라운드 진행 중…
+WARN  ⚠ cloudflared quick tunnel은 임시(테스트·HTTPS 구성)용 — 재시작마다 URL 변경. …
 # (수 초 후, 백그라운드에서)
 INFO  🌐 공개 URL: https://loud-frog-99.trycloudflare.com
 INFO  WebUI: https://loud-frog-99.trycloudflare.com/ui
 
-# 모드 4 — cloudflared 미설치
+# [4] cloudflared 미설치
 WARN  cloudflared 미발견 — 로컬 전용(tunnel_mode=missing). PUBLIC_URL 또는 cloudflared 필요.
 ```
 
@@ -211,7 +214,7 @@ WARN  cloudflared 미발견 — 로컬 전용(tunnel_mode=missing). PUBLIC_URL �
 
 - cloudflared 경로는 `shutil.which("cloudflared")`로만 결정. `shell=False` 강제.
 - try-tunnel URL은 임시·재시작마다 변경 → 북마크릿은 `base_url` 기반 동적 발급.
-- 터널 연결 시 `ADMIN_TOKEN` 미설정이면 WARN (`specs/08`).
+- 터널 연결 시 `ADMIN_TOKEN` 미설정이면 WARN (`specs/08`). *미구현* — 관리 인증이 기본 ON(자동 생성 토큰)이라 별도 경고는 없다. 인증을 끈 경우(`ARACHNE_DISABLE_AUTH`)만 기동 경고.
 
 ## 9. Negative (하지 말 것)
 
@@ -234,13 +237,13 @@ WARN  cloudflared 미발견 — 로컬 전용(tunnel_mode=missing). PUBLIC_URL �
 | **GT-disable-tunnel** | `DISABLE_TUNNEL=true` → 터널 미시작, `tunnel_mode="disabled"` (WebUI 오류 배지 아님 단언) |
 | **GT-url-validation** | 스킴 없는 `PUBLIC_URL` → `ValidationError` (기동 실패 단언) |
 | **GT-tunnel-cleanup** | lifespan 종료 → cloudflared 서브프로세스 SIGTERM 수신 단언 |
-| **GT-tunnel-nonblocking** | **모드 3** 기동 시 서버가 터널 URL 확보 **전에** `/health` 응답 200 반환 단언. 구현 조건: `patch("asyncio.create_subprocess_exec")` + 무한 대기 mock stdout으로 터널을 영구 pending 상태로 고정. `asyncio.sleep(0)` 한 번 양보 후 `/health` 200 확인. `DISABLE_TUNNEL=True`로 터널을 끄는 방식 금지 — 비블로킹을 실제로 검증해야 함. |
-| **GT-tunnel-webui** | WebUI `loadOverview()` 실행 후 `tunnel_mode` 각 값(connected/static/disabled/missing/timeout/pending)에 대해 올바른 배지 HTML이 `#tunnelStatus`에 렌더링되는지 단언. Python TestClient + BeautifulSoup 파싱 또는 JS 단위테스트로 구현. |
+| **GT-tunnel-nonblocking** | **임시 터널(§1 [2])** 기동 시 서버가 터널 URL 확보 **전에** `/health` 응답 200 반환 단언. 구현 조건: `patch("asyncio.create_subprocess_exec")` + 무한 대기 mock stdout으로 터널을 영구 pending 상태로 고정. `asyncio.sleep(0)` 한 번 양보 후 `/health` 200 확인. `DISABLE_TUNNEL=True`로 터널을 끄는 방식 금지 — 비블로킹을 실제로 검증해야 함. |
+| **GT-tunnel-webui** | 관리 WebUI HTML에 `#tunnelStatus` 요소 + 배지 매핑 존재 단언(`tests/integration/test_tunnel_app.py`, `tests/unit/test_tunnel_manager.py`). 실제 렌더링(`loadOverview()` 실행) 단언은 아님. |
 | **GT-loader-baseurl** | `app.state.base_url = "https://t.example.com"` 설정 시 `GET /agent/loader.js?op=test` 응답 body에 `https://t.example.com` origin 포함 단언. `app.state.base_url = None`이면 request origin 폴백 단언. |
 
 ## 11. 의존 스펙
 
-- `specs/05_config.md` — Settings 추가 (`PUBLIC_URL`, `DISABLE_TUNNEL`, `ARACHNE_PORT`, `TUNNEL_WAIT_SECS`)
+- `specs/05_config.md` — Settings 추가 (`PUBLIC_URL`, `ENABLE_TUNNEL`, `DISABLE_TUNNEL`, `ARACHNE_PORT`, `TUNNEL_WAIT_SECS`)
 - `specs/06_observability.md` — `/status.base_url`, `/status.tunnel_mode` 필드 추가
 - `specs/08_security_legal.md` — 터널 연결 시 `ADMIN_TOKEN` 미설정 경고
 - `specs/19_deployment_scaling.md` — 공개 URL 없이 외부 수집 불가 한계 명시

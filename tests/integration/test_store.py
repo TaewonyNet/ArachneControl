@@ -1,24 +1,26 @@
-import pytest
+"""SQLite 저장소 — 실제 DB 파일(임시 디렉터리)로 upsert·조회·통계·덮어쓰기 규칙을 본다(medium)."""
 from datetime import datetime, timezone
 from uuid import uuid4
-from arachne.domain.schemas import CollectionEnvelope, ClientMeta
 
-# We expect this import to fail or the implementation to be missing initially
-from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
+import pytest
+
 from arachne.adapters.store.db import init_db
+from arachne.adapters.store.sqlite_repo import SqliteCollectionRepository
+from arachne.domain.schemas import ClientMeta, CollectionEnvelope
+
+
+def _env(task_id: str, op_id: str, payload: dict, stage: str = "action") -> CollectionEnvelope:
+    return CollectionEnvelope(
+        task_id=task_id, stage=stage, target="example.com", collected_at=datetime.now(timezone.utc),
+        payload=payload, client_meta=ClientMeta(url="https://example.com", ua="Mozilla/5.0"),
+        op_id=op_id, client_id="c_test_store",
+    )
+
 
 @pytest.mark.asyncio
-async def test_sqlite_repository_lifecycle():
+async def test_sqlite_repository_lifecycle(tmp_path):
     """GT-2: upsert→get 라운드트립 + (task_id,stage) 멱등(2회 upsert→1건) + stats 카운트."""
-    # We will use an in-memory db or a temp file db. Let's pass a test db URL.
-    import os
-    if os.path.exists("test_arachne.db"):
-        os.remove("test_arachne.db")
-    if os.path.exists("test_arachne.db-wal"):
-        os.remove("test_arachne.db-wal")
-    if os.path.exists("test_arachne.db-shm"):
-        os.remove("test_arachne.db-shm")
-    test_db_url = "sqlite:///test_arachne.db"
+    test_db_url = f"sqlite:///{tmp_path / 'store.db'}"
     
     # Initialize DB schema
     await init_db(test_db_url)
@@ -86,9 +88,20 @@ async def test_sqlite_repository_lifecycle():
     assert stats_data["example.com"]["action"] == 1
     assert stats_data["example.com"]["script"] == 1
 
-    if os.path.exists("test_arachne.db"):
-        os.remove("test_arachne.db")
-    if os.path.exists("test_arachne.db-wal"):
-        os.remove("test_arachne.db-wal")
-    if os.path.exists("test_arachne.db-shm"):
-        os.remove("test_arachne.db-shm")
+
+@pytest.mark.asyncio
+async def test_upsert_does_not_let_another_op_overwrite_GT_hardening(tmp_path):
+    """GT-hardening: 같은 (task_id, stage) 라도 다른 op 의 제출은 기존 기록을 덮어쓰거나 가로채지 못한다.
+    같은 op 의 재제출(received → stored 전이 등)은 그대로 갱신된다."""
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    await init_db(url)
+    repo = SqliteCollectionRepository(url)
+    task_id = str(uuid4())
+
+    await repo.upsert(_env(task_id, "op_owner", {"v": 1}))
+    await repo.upsert(_env(task_id, "op_attacker", {"v": "hijacked"}))
+    rec = (await repo.get(task_id))[0]
+    assert rec.payload == {"v": 1}
+
+    await repo.upsert(_env(task_id, "op_owner", {"v": 2}), status="stored")
+    assert (await repo.get(task_id))[0].payload == {"v": 2}

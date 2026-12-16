@@ -1,17 +1,11 @@
 # pyright: reportCallInDefaultInitializer=false
-from pathlib import Path
+from arachne import __version__
 from fastapi import APIRouter, Depends, Request
 from arachne.api.deps import get_telemetry, TelemetryTracker
+from arachne.config import settings
 
 router = APIRouter()
 
-def _read_version() -> str:
-    """루트 VERSION 파일을 읽어 버전 문자열을 반환한다. 파일이 없으면 'unknown'."""
-    version_file = Path(__file__).resolve().parent.parent.parent.parent.parent / "VERSION"
-    try:
-        return version_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        return "unknown"
 
 @router.get("/status")
 async def get_status(
@@ -28,7 +22,8 @@ async def get_status(
         "errors": metrics.get("errors", 0),
         "queue_dropped": metrics.get("queue_dropped", 0),
         "rate_limited": metrics.get("rate_limited", 0),
-        "version": _read_version(),
+        "version": __version__,
         "base_url": base_url,
         "tunnel_mode": tunnel_mode,
+        "ui_enabled": settings.ENABLE_UI,
     }

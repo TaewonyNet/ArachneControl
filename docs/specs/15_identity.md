@@ -1,7 +1,7 @@
 # 15. Identity & Correlation — 식별자 3종·상관(매개)
 
 **책임:** 수집을 "하나의 주체"로 도메인 넘어 묶고(op), 세션·사이클 단위로 중간 데이터를 매개한다.
-**모듈(신규):** `api/v1/identity.py`, `adapters/store`(operators·clients), 클라이언트 `client/loader.js`.
+**모듈(신규):** `api/v1/identity.py`, `adapters/store`(operators·clients), 클라이언트 v1 로더(`identity.py:_build_loader_js` 템플릿) · v2 로더(`client/ts/loader.ts` → `client/loader.v2.js`).
 **해소:** 재검토 #1·#2 + localStorage 도메인 격리 함정 + 중간 데이터 매개.
 
 > 핵심: **식별자는 "저장소"가 아니라 역할별로 분리.** localStorage는 도메인별이라 통합 식별 불가 → 통합은 **북마크릿에 박힌 토큰(op)** 이 담당.
@@ -24,16 +24,17 @@
 > ★ 결정: **북마크릿만**(확장 미사용). 브라우저엔 도메인 공유 저장소가 없으므로(동일출처·파티셔닝),
 > **도메인 무관 통합은 "op가 박힌 북마크릿"이 유일한 합법·무설치 수단**이다.
 
-- **발급·저장처 = 북마크릿.** 설치 시 `install.html`이 op(`op_<24hex>`, 랜덤 유일)를 박은 **개인 북마크릿**을 생성. 사용자가 북마크바에 둔다. op는 그 코드에 담겨 도메인을 건넌다.
+- **발급·저장처 = 북마크릿.** `POST /agent/operators`(관리 인증 — WebUI가 호출)가 op(`op_<24hex>`, `secrets.token_hex(12)`)를 박은 **개인 북마크릿**을 생성. 사용자가 북마크바에 둔다. op는 그 코드에 담겨 도메인을 건넌다.
   ```js
   javascript:(function(){var s=document.createElement('script');
-   s.src='https://<server>/agent/loader.js?op=op_a1b2c3...';document.body.appendChild(s);})();
+   s.src='https://<server>/agent/loader.v2.js?op=op_a1b2c3...';document.body.appendChild(s);
+   setTimeout(function(){ if(window.__arachneV2Loaded!==true){ alert('… CSP 우회형 북마크릿을 시도'); } },4000);})();
   ```
 - **도메인 무관 통합:** 어느 타겟에서 실행해도 같은 op가 loader→collect로 전달 → `collections.op_id`로 **여러 도메인을 한 주체로**(= 목적).
 - **미등록이면 새로 발급·저장(lazy):** 서버는 처음 보는 op_id를 **거부(404)하지 않고 `operators`에 자동 등록**(`register`). 즉 "발급=북마크릿 생성 시", "저장=서버 첫 수신 시 lazy".
 - **op 누락 시 폴백(로더):** URL에 op가 없으면 loader가 localStorage(`arachne_op`)에서 찾고, 그것도 없으면 **새 op 생성·localStorage 저장**. ⚠️ **이 폴백 op는 도메인별(localStorage 격리)이라 도메인 통합 안 됨** — 통합하려면 **op 박힌 개인 북마크릿**을 써야 한다(한계 명시).
 - **테스트 구분:** `op_test_*`를 박은 별도 북마크릿 → 테스트/운영자별 분리.
-- **★ op 보간 새니타이즈(D-op-sanitize, 전수 리뷰):** `GET /agent/loader.js?op=`는 `op`를 **JS 본문에 보간**하므로, 서버가 화이트리스트 정규화(`^op_[a-f0-9]+$`, 미일치 시 `unknown`)한 뒤 삽입한다 — `op`에 `';alert(1)//` 류를 넣는 반사형 JS 인젝션 차단. (v2 `loader.v2.js`는 op를 본문에 주입하지 않고 클라가 자기 `src`에서 파싱하므로 무관.)
+- **★ op 보간 새니타이즈(D-op-sanitize, 전수 리뷰):** `GET /agent/loader.js?op=`는 `op`를 **JS 본문에 보간**하므로, 서버가 화이트리스트 정규화(`^op_[a-f0-9]{1,64}$`, `_safe_op()`, 미일치 시 `unknown`)한 뒤 삽입한다 — `op`에 `';alert(1)//` 류를 넣는 반사형 JS 인젝션 차단. (v2 `loader.v2.js`는 op를 본문에 주입하지 않고 클라가 자기 `src`에서 파싱하므로 무관.)
 
 > **한계(정직):** 도메인 무관 확정은 *op 박힌 북마크릿 사용 시에만* 성립. 새 기기/새 북마크릿을 받으면 그때 op가 정해진다. "저장소에 한 번 넣고 모든 도메인 자동"은 확장(extension)에서만 가능 → 향후(Phase 4).
 
@@ -56,10 +57,11 @@ if (!cid) {
 
 ## 4. 라우트 Contract
 ### `POST /agent/operators` — op 발급(설치)
-- 요청 `{label?}` → **200** `{op_id, bookmarklet, bookmarklet_inline}`. `bookmarklet`=일반형(`<script src>`로 로더 로드), `bookmarklet_inline`=CSP 우회형(로더 전체를 본문에 직접 실행 — `D-csp-script-src`, `docs/00_ARCHITECTURE.md`). `operators` 등록. `install.html`이 호출해 개인 북마크릿 생성.
-- `GET /agent/operators`(admin 인증) — 등록된 operator 목록, 각 항목에 동일하게 `bookmarklet`/`bookmarklet_inline` 첨부.
+- **관리 인증 필요**(`require_admin`). 요청 `{label?}` → **200** `{op_id, bookmarklet, bookmarklet_inline}`. `bookmarklet`=일반형(`<script src>`로 `loader.v2.js` 로드 + 4초 워치독), `bookmarklet_inline`=CSP 우회형(로더 전체를 본문에 직접 실행 — `D-csp-script-src`, `docs/00_ARCHITECTURE.md`). `operators` 등록. WebUI(`/ui`)가 호출해 개인 북마크릿 생성.
+- `GET /agent/operators`(admin 인증) — `{operators:[…]}`, 각 항목에 동일하게 `bookmarklet`/`bookmarklet_inline` 첨부.
+- `PATCH /agent/operators/{op_id}`(admin) — `{label}`로 라벨 수정(없으면 404). `DELETE /agent/operators/{op_id}`(admin) — 북마크릿 삭제(수집 데이터·레시피는 보존) → `{op_id, removed}`.
 
-### `GET /agent/loader.js?op=<op_id>`  (★#2 진입점)
+### `GET /agent/loader.js?op=<op_id>`  (v1 진입점 — 현재 북마크릿은 v2 `loader.v2.js`를 로드, `specs/16`·`50`)
 - 실행기 번들(JS, `application/javascript`) 반환. **op·서버 오리진을 JS에 주입**.
 - **op 미등록이어도 404 아님** — loader가 register하면 서버가 lazy 등록(§1).
 - loader 동작: ① op 확보(URL → localStorage → 신규생성, §1 폴백) → ② client_id 확보(§2) → ③ `POST /agent/register` → ④ `GET /agent/payload` → ⑤ actions/script → ⑥ collect(op_id·client_id·task_id 동봉).
@@ -72,7 +74,7 @@ if (!cid) {
 - **200** `{op_id, domains:[...], collection_count, first_seen, last_seen}` — **op 주체가 여러 도메인서 모은 현황**(= "하나의 주체로 수집" 뷰). 미등록 404.
 
 ### 정적 서빙
-- `install.html`(설치 안내·op 북마크릿 생성) 서빙. 무UI 최소.
+- `GET /agent/install.html` — 정적 안내 문구만("`POST /agent/operators`로 발급"). op 북마크릿 생성은 WebUI가 한다.
 
 ---
 

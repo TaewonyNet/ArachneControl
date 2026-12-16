@@ -50,9 +50,10 @@
 | `fetch_image` | `{selector, last?: bool}` | **추출(terminal, 실험적)** — `<img>` src를 세션 쿠키 포함 fetch(이미지 한정 아님) → `<img>` GET 비콘 청크 업로드(`GET /api/v1/blob-chunk.json`), `blob_id` 회신. `last:true`면 매칭 요소 중 마지막(문서 순서)을 대상으로 |
 | `frame_extract` | `{url, selector, fields[], wait_ms?}` | **추출(terminal)** — 같은 출처 상세를 숨김 iframe으로(`specs/22`, v1.1.0) |
 | `frame_tour` | `{urls[], selector, fields[], dwell_ms?, wait_ms?}` | **추출(terminal)** — 전면 iframe 하나로 여러 상세 순차 순회(`specs/22`, v1.1.0) |
+| `observe` | `{}` | **조회(읽기 전용)** — 제목·주소·반복 요소 묶음·버튼·입력칸 후보와 셀렉터 요약(`dom_utils.ts:summarizePage`). 에이전트(MCP)용 — UI 타임라인엔 없음(`ui/ts/schema.ts`) |
 
-- 단일 진실원 = Python Pydantic `Action` union(`domain/actions.py`) → 발행 전 `parse_action` 검증.
-- `script` 등 비-화이트리스트는 교정에서 **거부**(422, 경계). 허용 = `ALLOWED_ACTIONS`(12종).
+- 단일 진실원 = Python Pydantic `Action` union(`domain/actions.py`) → 발행 전 `parse_action` 검증. 여러 단계는 `parse_steps`(비면 거부, `MAX_STEPS`=20 초과 거부, 하나라도 틀리면 전부 거부 — `StepsError`) — `POST /agent/replay`와 MCP `run_recipe`가 공유.
+- `script` 등 비-화이트리스트는 교정에서 **거부**(422, 경계). 허용 = `ALLOWED_ACTIONS`(13종, `observe` 포함).
 - **`frame_extract`/`frame_tour`(iframe 페이지 제어)**: 최상위 문서 이동 없이 같은 출처 상세를 추출해 세션 비단절. cross-origin은 클라·서버 이중 거부(`specs/22`).
 - **`type`(D-type-action, v1.4.0)**: input/textarea는 네이티브 값 setter + `input`/`change` 이벤트로,
   contenteditable은 `document.execCommand("insertText")`(폴백: textContent+InputEvent)로 값을 채운다 —
@@ -81,9 +82,9 @@
 | wait | `satisfied` |
 | swipe | `scroll_delta` · `scroll_left` · `times` |
 | type | `found`(대상 요소 발견 여부) · `submitted`(Enter 디스패치 여부) |
-| extract | `count`(요소 수) · `items` · `sample`(상위 N건) |
+| extract | `count`(매칭 요소 수) · `items`(추출 값 수) · `sample`(값 목록, 최대 `EXTRACT_MAX_VALUES`=200 — `client/ts/actions.ts`) |
 | read_clipboard | `ok` · `text`(성공 시) 또는 `error`(실패 시) · `focused`(호출 시점 탭 포커스 여부) |
-| fetch_image | (성공 시 서버가 업로드 처리 중 직접 기록) `ok` · `blob_id` · `content_type` · `size` — 실패 시에만 클라가 `ok:false` · `error` 회신 |
+| fetch_image | (성공 시 서버가 업로드 처리 중 직접 기록) `ok` · `blob_id` · `content_type` · `size`(조립된 바이트 수 — 단일 `POST /agent/blob`·청크 `blob-chunk.json` 경로 모두) — 실패 시에만 클라가 `ok:false` · `error` 회신 |
 
 → "클릭이 진짜 먹었나"를 **DOM 변화로 증명**. 어드민에 ✅/❌ + 변화 표시.
 
@@ -92,18 +93,20 @@
 | 메서드 | 경로 | 역할 |
 |---|---|---|
 | GET | `/agent/poll.js?op=&cb=` | (loader) 대기 액션 JSONP 수신. 대기 없고 어드민 이탈이면 `{cmd:"idle"}` |
-| POST | `/agent/action?op=` | (UI) 타입 액션 1개 투입(검증 후 큐 적재) |
-| GET | `/api/v1/action-result.json?envelope=` | (loader) 액션 실행 + 행위 검증 결과 회신 |
+| POST | `/agent/action?op=` | (UI) 타입 액션 1개 투입(검증 후 큐 적재). `frame_*`는 서버 origin 검사(`_check_frame_origin` → `domain/actions.frame_origin_violation`, MCP와 공유, `specs/22 §6`) |
+| POST | `/agent/replay?op=` | (UI "전체 재생") body `{steps:[…]}` — `parse_steps`로 전부 검증 후 한 번에 큐 적재(하나라도 틀리면 422, 아무것도 안 넣음) → `{queued, op, actions}` |
+| GET | `/api/v1/action-result.json?envelope=` | (loader) 액션 실행 + 행위 검증 결과 회신. **`extract` 결과는 `collections`에도 1건 저장**(stored, `stage=action`, `payload={source:"extract", count, items}`, target=회신 `u`의 호스트 — 주소가 없으면 저장 안 함) |
 | GET | `/api/v1/blob-chunk.json?op=&upload_id=&idx=&total=&content_type=&data=` | (loader) `fetch_image` 청크 업로드(`<img src>` GET 비콘, action-result와 동일 신뢰 경계) — 로더가 실제로 쓰는 경로 |
 | POST | `/agent/blob?op=` | (직접 API 클라이언트) 바이너리 직접 업로드(공개, action-result와 동일 신뢰 경계) — 로더는 호출하지 않음, 향후 확장 브리지 전용(`specs/23`) |
 | GET | `/agent/blob/{blob_id}?op=` | (운영자/브리지) 업로드된 블롭 내려받기(admin 인증) |
 | GET | `/agent/session?op=` | (UI) 연결·최신 검증·`last_extract`·규칙·히스토리. **호출이 admin_active 갱신** |
 
 - **fast/slow 하트비트(절대 죽지 않음):** loader는 항상 폴링하되, `idle` 수신 시 **느린 하트비트
-  (8s)**로 전환, 명령/어드민 복귀 시 **fast(2s)**. `setTimeout` 체이닝 + `onerror` 재예약으로
+  (20s, `loader.ts:POLL_SLOW`)**로 전환, 명령/어드민 복귀 시 **fast(2s)**. `setTimeout` 체이닝 + `onerror` 재예약으로
   끊기지 않음. (이전 `stop`→`clearInterval` 영구중단 버그 해소 — 관리자 탭 백그라운드 스로틀)
-- **대기 명령은 절대 드롭 안 함**: poll은 먼저 drain, 명령 없을 때만 `idle`.
-- **연결 판정:** `last_poll` 20s 이내 → `connected`. admin 이탈 임계 10s(탭 전환 흡수).
+- **대기 명령은 절대 드롭 안 함**: poll은 먼저 drain, 명령 없을 때만 `idle`. MCP 에이전트가 점유한 op도 '어드민 활성'으로 본다(`mcp_holds`).
+- **순차 실행(로더):** 한 번의 폴링으로 여러 액션이 와도 `createActionRunner`(`client/ts/actions.ts`)가 받은 순서대로 하나씩 실행하고, 앞 액션의 결과 비콘이 서버에 닿은 뒤 다음을 시작한다(결과 덮어쓰기 방지).
+- **연결 판정:** `last_poll` 30s 이내 → `connected`(`session_registry.CONNECTED_WINDOW_SECONDS`). 느린 폴링(20s)보다 길게 둬 폴링 사이에 끊김으로 깜빡이지 않게 한다. admin 이탈 임계 10s(탭 전환 흡수).
 - **세션 만료 청소(인메모리 누수 방지):** `SessionRegistry`는 `SESSION_TTL_SECONDS`(1800s) 초과 무활동 세션을 제거한다. 청소는 `drain`(loader 폴링)뿐 아니라 **`status`(어드민 폴링)에서도** 60s 간격으로 트리거 — 모든 loader가 이탈해 drain이 끊겨도 어드민이 폴링하는 한 evict가 지속(전수 리뷰 반영).
 - **로깅(강제):** poll·session·action을 INFO 로깅 → WebUI 로그 탭/서버 로그에서 op 추적·진단.
 
@@ -115,12 +118,13 @@ recipes(recipe_id PK, site_id, host, name, steps_json, extract_json, created_by_
 | 메서드 | 경로 | 역할 |
 |---|---|---|
 | POST | `/agent/recipes?op=` | 저장/갱신(recipe_id 있으면 update). `host` 주면 site_id 해석 + 적용대상 라벨 |
-| GET | `/agent/recipes?site_id=` | 레시피 목록(사이트당 N) |
+| GET | `/agent/recipes?site_id=` | 레시피 목록(사이트당 N). `site_id` 생략 시 전체 |
 | GET | `/agent/recipes/{id}` | 단건 |
 | DELETE | `/agent/recipes/{id}` | 삭제 |
 
 - **host = 적용 대상 라벨**(사람이 보는 호스트), **site_id = 불투명 merge 키**(host→resolve_site).
-- **실수집:** op+선택 recipe의 steps를 순차 발행 → loader가 변형 후 extract → collect 비콘.
+- **실수집:** op+선택 recipe의 steps를 순차 발행 → loader가 변형 후 extract → action-result 회신(서버가 `collections`에 저장).
+- 저장 시 각 step은 `parse_action`으로 검증(422). `recipe_id` 미지정이면 `r_` + 12hex 발급.
 
 ## 6. UI — 교정 콘솔 (어드민 창에서 제어)
 
@@ -133,15 +137,17 @@ recipes(recipe_id PK, site_id, host, name, steps_json, extract_json, created_by_
   - 페이지 로드 시 `URL ?token=` → 없으면 **localStorage 복원(getItem)** 순으로 토큰 결정.
   - **입력 UI**: 헤더에 `#token-input`(password) + **[저장]**(`saveTokenUi`: setItem 후 적용)·
     **[비우기]**(`clearTokenUi`: removeItem) — URL 없이도 "1회 입력"으로 영속. 입력칸은 현재 토큰 prefill.
-  - 모든 admin 호출은 기존 `withTok()`로 자동 첨부(베어러 모델 유지).
+  - 모든 admin 호출은 `tokHeaders()`로 `X-Admin-Token` 헤더에 자동 첨부(베어러 모델 유지). 주소(`?token=`)에는
+    싣지 않는다 — 접근 로그·브라우저 기록 유출 방지(v1.4). 바이너리 다운로드도 헤더로 받아 object URL 로 보여 준다.
   - localStorage 접근은 try/catch(시크릿모드/차단 대비).
   - 토큰은 **컨트롤러(WebUI)에만** 존재 — `op_id`와 달리 **북마크릿/로더엔 절대 넣지 않는다**
     (북마크릿은 타겟 사이트 컨텍스트 실행 → 토큰 유출). 근거: 95_MANUAL §"외부 노출 시 인증".
-  - 검증: **GT-ui-token** + verify.py `check_ui_token_persist`(setItem·getItem·withTok 강제)
+  - 구현: `src/arachne/ui/ts/app.ts`(→ tsc → `ui/app.js`), 서빙 `api/v1/ui.py`(`/ui`, `/ui/{name}` — `ENABLE_UI`로 on/off).
+  - 검증: **GT-ui-token** + verify.py `check_ui_token_persist`(`ui/ts/app.ts`에 setItem·getItem·tokHeaders 강제, 주소에 토큰 붙이기 금지)
     + `check_token_not_in_client`(클라 산출물에 토큰 키/ADMIN_TOKEN 미임베드 강제).
 - **액션 타임라인**: 단계마다 **↑/↓(순서)·드래그 재정렬·테스트·인라인 수정·복제·삭제**. 변형/추출(목록)
   구분 표기·추출 초록 강조. `[전체 재생]` → `last_extract` 미리보기 + "결과가 대상 페이지에 표시됨" 안내.
-- ✅ **필드 스키마 표준화(v1.3.0, `ACTION_SCHEMA`):** 폼 렌더링·payload 생성·기존 값 복원이
+- ✅ **필드 스키마 표준화(v1.3.0, `ACTION_SCHEMA` — `src/arachne/ui/ts/schema.ts`, 필드 타입은 `actions.gen.d.ts`로 서버 Pydantic에서 생성):** 폼 렌더링·payload 생성·기존 값 복원이
   액션당 하나의 스키마 엔트리(필드 정의 + `toPayload`/`fromPayload`)에서 나온다(구 `stepFormSpec`/
   `buildStep`/`stepToForm` 3분기 → 통합). 타입별 위젯(enum=세그먼트, tags=칩, urllist=textarea,
   selector=인라인 픽 버튼)이 "또는" 의미(예: scroll의 bottom/selector/px)를 텍스트 설명이 아니라
@@ -157,11 +163,11 @@ recipes(recipe_id PK, site_id, host, name, steps_json, extract_json, created_by_
 - 실측: cloudflared 공개 URL로 실 m.news.nate.com 수집 성공(47건). 자동화 `pytest -m live`.
 
 ## 8. Golden Test
-- **GT-action**: 타입 액션 enqueue→poll→실행→**행위 검증** 회신(+ swipe로 슬라이딩 리스트) + script 422.
-- **GT-recipe**: 사이트당 다중·단건·**host 저장·삭제**·7종 액션 복합 라운드트립.
+- **GT-action**: 타입 액션 enqueue→poll→실행→**행위 검증** 회신(+ swipe로 슬라이딩 리스트) + script 422 + extract 회신의 `collections` 저장(`test_calibrate.py::test_extract_result_saved_to_collections_GT_action`).
+- **GT-recipe**: 사이트당 다중·단건·**host 저장·삭제**·7종 액션 복합 라운드트립 + `POST /agent/replay` 원자적 투입.
 - **GT-pipe**: 투입→폴링→결과→세션·히스토리 + **다중 액션 순서 보존**.
-- **GT-calib**(실브라우저): 로더 주입→폴링 실행→검증→extract 미리보기. **GT-uistep**(bun): UI
-  `ACTION_SCHEMA`(12종 액션의 toPayload/fromPayload 왕복 + 필드 정의 + stepArgSummary 경고 로직).
+- **GT-calib**(실브라우저): 로더 주입→폴링 실행→검증→extract 미리보기. **GT-uistep**(bun, `src/arachne/ui/ts/schema.test.ts`): UI
+  `ACTION_SCHEMA`(`observe` 뺀 12종 액션의 toPayload/fromPayload 왕복 + 필드 정의 + stepArgSummary 경고 로직).
 - **GT-https·GT-tunnel**: self-signed 인증서 + cloudflared URL 파싱. **(live)** 서버+터널+실 네이트.
 - **GT-blob**(`tests/integration/test_blob.py`): `POST /agent/blob` 직접 업로드→조회 왕복, op-스코프
   거부, 404, 413. **GT-blob-store**(`tests/unit/test_blob_store.py`): `BlobStore.add_chunk` 청크

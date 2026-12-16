@@ -2,7 +2,7 @@
 
 @pytest.mark.live — CI 기본 skip. 실행: `uv run pytest -m live`
 법적 가드(specs/08): 1회 수동 트리거 · 요청 간 ≥1s · 본문 미저장(순위·제목·url만) · ToS 운영자 책임.
-anti-bot이 강하면 Scrapling StealthyFetcher(camoufox)로 드라이버 교체(`scrapling install`).
+봇 회피(스텔스 드라이버)는 비목표 — 막히면 수동 승인 후 실제 브라우저 세션으로 확인한다.
 """
 from __future__ import annotations
 

@@ -36,7 +36,8 @@ def test_ui_page_served_GT_admin():
         r = client.get("/ui")
         assert r.status_code == 200
         assert "text/html" in r.headers["content-type"]
-        body = r.text
+        # 화면(HTML) + 그 스크립트(서버가 같이 주는 파일)를 합쳐 본다
+        body = r.text + client.get("/ui/schema.js").text + client.get("/ui/app.js").text
         for tab in ("현황", "북마크릿", "교정", "사이트", "데이터", "로그"):
             assert tab in body, f"UI 탭 누락: {tab}"
         # 탭 전환 스크립트 + 운영중 북마크릿 목록 + 액션 타임라인 교정 콘솔 존재
@@ -83,28 +84,6 @@ def test_delete_target_GT_admin():
         assert "_aaq.push(" not in cmds
 
 
-def test_ui_js_syntax_valid_GT_admin():
-    """GT-admin: /ui의 인라인 JS가 문법 유효(node --check). 인라인 문자열 JS 오류 적발.
-
-    (게이트가 JS를 실행하지 않는 맹점 보강 — node 있으면 강제, 없으면 skip.)
-    """
-    import re
-    import shutil
-    import subprocess
-    import tempfile
-
-    from arachne.api.v1.admin import _UI_HTML
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node 미설치 — JS 구문검사 건너뜀")
-    m = re.search(r"<script>(.*)</script>", _UI_HTML, re.S)
-    assert m, "UI에 <script> 없음"
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(m.group(1))
-        path = f.name
-    r = subprocess.run([node, "--check", path], capture_output=True, text=True)
-    assert r.returncode == 0, f"UI JS 문법 오류:\n{r.stderr}"
 
 
 def test_bookmarklet_uses_v2_loader_GT_admin():

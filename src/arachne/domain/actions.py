@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from typing import Any, Union
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 from typing_extensions import Annotated, Literal
@@ -140,6 +141,16 @@ class FrameTourAction(BaseModel):
     wait_ms: int = 6000            # 각 iframe load 타임아웃(ms)
 
 
+class ObserveAction(BaseModel):
+    """페이지 구조 요약(읽기 전용) — 제목·주소·반복 요소 묶음·버튼·입력칸 후보와 셀렉터.
+
+    에이전트는 DOM 을 볼 수 없어 셀렉터를 추측해야 했다. 이 결과의 셀렉터를 그대로
+    click/extract 에 넣는다. 페이지를 바꾸지 않는다.
+    """
+
+    action: Literal["observe"]
+
+
 # 판별 유니온 — action 필드로 discriminator
 Action = Annotated[
     Union[
@@ -155,6 +166,7 @@ Action = Annotated[
         FetchImageAction,
         FrameExtractAction,
         FrameTourAction,
+        ObserveAction,
     ],
     Field(discriminator="action"),
 ]
@@ -167,7 +179,7 @@ class _ActionParser(BaseModel):
 def parse_action(data: dict[str, Any]) -> (
     ClickAction | DragAction | ScrollAction | HoverAction | WaitAction
     | SwipeAction | TypeAction | ExtractAction | ReadClipboardAction
-    | FetchImageAction | FrameExtractAction | FrameTourAction
+    | FetchImageAction | FrameExtractAction | FrameTourAction | ObserveAction
 ):
     """dict → 검증된 Action 인스턴스. 비-화이트리스트(script 등)는 ValidationError."""
     return _ActionParser(root=data).root  # type: ignore[arg-type,return-value]
@@ -176,5 +188,69 @@ def parse_action(data: dict[str, Any]) -> (
 # 교정에서 허용되는 액션명(경계 명문화)
 ALLOWED_ACTIONS = frozenset({
     "click", "drag", "scroll", "hover", "wait", "swipe", "type", "extract",
-    "read_clipboard", "fetch_image", "frame_extract", "frame_tour",
+    "read_clipboard", "fetch_image", "frame_extract", "frame_tour", "observe",
 })
+
+
+# 레시피(단계 목록) 한 번에 넣을 수 있는 단계 수 — UI 전체 재생·MCP run_recipe 공통.
+MAX_STEPS = 20
+
+
+class StepsError(ValueError):
+    """단계 목록 검증 실패(몇 번째 단계인지 포함)."""
+
+
+def parse_steps(steps: list[dict[str, Any]]) -> list[
+    ClickAction | DragAction | ScrollAction | HoverAction | WaitAction
+    | SwipeAction | TypeAction | ExtractAction | ReadClipboardAction
+    | FetchImageAction | FrameExtractAction | FrameTourAction | ObserveAction
+]:
+    """단계 목록을 전부 검증해 돌려준다. 하나라도 틀리면 아무것도 돌려주지 않고 StepsError.
+
+    호출부는 이 결과를 받은 뒤에만 큐에 넣는다(부분 발행 금지 — 원자성).
+    """
+    if not steps:
+        raise StepsError("단계가 비어 있음")
+    if len(steps) > MAX_STEPS:
+        raise StepsError(f"단계 수 상한 초과({len(steps)}>{MAX_STEPS})")
+    out = []
+    for i, step in enumerate(steps, 1):
+        try:
+            out.append(parse_action(step))
+        except Exception as e:  # ValidationError·형식 오류 모두
+            raise StepsError(f"{i}번째 단계가 허용되지 않음: {e}") from None
+    return out
+
+
+
+_DEFAULT_PORT = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """URL → (scheme, host, port) origin 튜플. 기본 포트 정규화. 파싱 불가면 None."""
+    try:
+        p = urlparse(url)
+        if not p.scheme or not p.hostname:
+            return None
+        return (p.scheme, p.hostname, p.port or _DEFAULT_PORT.get(p.scheme, 0))
+    except ValueError:
+        return None
+
+
+def frame_origin_violation(action: BaseModel, ref_url: str | None) -> str | None:
+    """frame_extract/frame_tour 의 대상 URL 이 탭의 최근 주소(ref_url)와 다른 출처면 그 URL, 아니면 None.
+
+    서버측 same-origin 심층 방어(specs/22 §6) — HTTP(/agent/action·/agent/replay)와 MCP(action·run_recipe)가
+    같은 판정을 쓴다. ref_url 을 모르면(수집 이력 없음) 통과 — 클라이언트 origin 검증에 맡긴다.
+    """
+    if not isinstance(action, (FrameExtractAction, FrameTourAction)):
+        return None
+    ref_origin = _origin(ref_url) if ref_url else None
+    if not ref_origin:
+        return None
+    urls = [action.url] if isinstance(action, FrameExtractAction) else action.urls
+    for u in urls:
+        uo = _origin(u)
+        if uo and uo != ref_origin:
+            return u
+    return None

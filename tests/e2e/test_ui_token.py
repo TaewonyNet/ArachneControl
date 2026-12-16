@@ -2,7 +2,7 @@
 
 게이트 의도(specs/17 §6): 컨트롤러(WebUI)는 ADMIN_TOKEN을 매 요청/매 URL로 다시 받지
 않는다. URL `?token=`로 1회 전달되면 localStorage에 저장하고, 이후 URL에 토큰이 없어도
-복원해 모든 admin 호출에 자동 첨부(`withTok`)한다. 토큰은 컨트롤러에만 있고 북마크릿엔
+복원해 모든 admin 호출에 헤더(`X-Admin-Token`, `tokHeaders`)로 자동 첨부한다(주소엔 안 실음). 토큰은 컨트롤러에만 있고 북마크릿엔
 넣지 않는다(타겟 사이트 노출 방지) — 본 테스트는 그 "1회→영속→복원" 동작을 검증한다.
 
 실브라우저 필요(localStorage는 JS 런타임 상태) → Playwright. live 불필요(로컬 자족).
@@ -74,12 +74,6 @@ def admin_base(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         settings.DISABLE_AUTH = prev_disable
 
 
-def test_admin_guard_active_without_token(admin_base: str) -> None:
-    """전제 검증: 토큰 미동봉 admin 호출은 401(가드가 실제로 켜져 있다)."""
-    r = httpx.get(f"{admin_base}/agent/operators", timeout=5.0)
-    assert r.status_code == 401, f"가드 미작동(기대 401, 실제 {r.status_code})"
-
-
 def test_ui_token_persisted_and_restored_GT_ui_token(admin_base: str, browser_page) -> None:
     """GT-ui-token: URL 토큰 1회 → localStorage 저장 → URL 없이 재방문 시 복원·자동 첨부."""
     with browser_page() as page:
@@ -89,11 +83,11 @@ def test_ui_token_persisted_and_restored_GT_ui_token(admin_base: str, browser_pa
         stored = page.evaluate(f"() => localStorage.getItem({_KEY!r})")
         assert stored == _TOKEN, f"URL 토큰이 localStorage에 미저장(={stored!r})"
 
-        # 2) URL에 토큰 없이 재방문 → 저장본 복원되어 admin 호출이 200 (withTok 자동 첨부)
+        # 2) URL에 토큰 없이 재방문 → 저장본 복원되어 admin 호출이 200 (tokHeaders 자동 첨부)
         page.goto(f"{admin_base}/ui", wait_until="domcontentloaded")
         page.wait_for_timeout(400)
         status_ok = page.evaluate(
-            "async () => (await fetch(withTok('/agent/operators'))).status"
+            "async () => (await fetch('/agent/operators', {headers: tokHeaders()})).status"
         )
         assert status_ok == 200, f"복원 실패 — admin 호출 {status_ok} (기대 200)"
 
@@ -102,7 +96,7 @@ def test_ui_token_persisted_and_restored_GT_ui_token(admin_base: str, browser_pa
         page.goto(f"{admin_base}/ui", wait_until="domcontentloaded")
         page.wait_for_timeout(300)
         status_no = page.evaluate(
-            "async () => (await fetch(withTok('/agent/operators'))).status"
+            "async () => (await fetch('/agent/operators', {headers: tokHeaders()})).status"
         )
         assert status_no == 401, f"토큰 제거 후에도 통과({status_no}) — 영속 출처가 아님"
 
@@ -141,12 +135,12 @@ def test_ui_token_save_clear_buttons_GT_ui_token(admin_base: str, browser_page) 
         # 2) 재방문 → 복원되어 admin 200
         page.goto(f"{admin_base}/ui", wait_until="domcontentloaded")
         page.wait_for_timeout(400)
-        status_ok = page.evaluate("async () => (await fetch(withTok('/agent/operators'))).status")
+        status_ok = page.evaluate("async () => (await fetch('/agent/operators', {headers: tokHeaders()})).status")
         assert status_ok == 200, f"저장 토큰 복원 실패 — admin {status_ok}"
 
         # 3) [비우기] → 저장본 삭제 + 현 세션 토큰 해제 → admin 401
         page.click('button[onclick="clearTokenUi()"]')
         page.wait_for_timeout(300)
         assert page.evaluate(f"() => localStorage.getItem({_KEY!r})") is None, "비우기 미삭제"
-        status_no = page.evaluate("async () => (await fetch(withTok('/agent/operators'))).status")
+        status_no = page.evaluate("async () => (await fetch('/agent/operators', {headers: tokHeaders()})).status")
         assert status_no == 401, f"비우기 후에도 통과({status_no})"

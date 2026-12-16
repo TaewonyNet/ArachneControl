@@ -35,7 +35,7 @@ TS 타입 생성 + 커맨드 발행. 클라 = 제너릭 인터프리터.
 class CollectCmd(BaseModel):  cmd: Literal["collect"]; selector: str; fields: list[str]
 class BeaconCmd(BaseModel):   cmd: Literal["beacon"];  to: str; data: dict
 Command = Annotated[CollectCmd | BeaconCmd | ..., Field(discriminator="cmd")]
-# gen_dts(): Command union → docs/generated/commands.d.ts (순수 파이썬 문자열 생성)
+# scripts/gen_dts.py:gen_dts(): Command union → docs/generated/commands.d.ts (순수 파이썬 문자열 생성)
 ```
 - 클라 TS가 `commands.d.ts` import. Python 커맨드 변경 → 재생성 → **drift 시 클라 TS 컴파일 실패로 적발**.
 - 발행 시 서버는 같은 Pydantic 모델로 **검증**(잘못된 커맨드 발행 불가).
@@ -53,17 +53,17 @@ window._aaq.push = (c: Command) => { handlers[c.cmd]?.(c); };  // 로드 후 즉
 - 새 동작 = loader.js 재컴파일·재배포(서버만). 북마크릿·통합 무변경.
 
 ## 5. site-id — 인덱스 매핑 (★D-siteid)
-- `site_id` = **불투명 안정 인덱스**(surrogate, 예 `s_001`). **호스트네임을 키로 직접 안 씀.**
+- `site_id` = **불투명 안정 인덱스**(surrogate, `s_` + 12hex, 예 `s_3fa9c20b1d7e`). **호스트네임을 키로 직접 안 씀.**
 - `sites`: `site_id PK · name(가변 라벨) · created_at`. `site_hosts`: `hostname PK · site_id`(N:1 별칭).
 - **자동 매핑:** 첫 호스트네임 등장 → `site_id` 생성·매핑. **수동:** 관리자 발급·별칭 추가·name 변경.
 - **collections는 `site_id`로 키** → 호스트네임 변경/사이트 재편에도 과거 데이터 불변.
 
 ## 6. 전송 — CORS-free (D-18 일관)
-- `beacon` = `<script src=...js>`(script-src) 또는 `new Image().src=/api/v1/collect.json?d=`(img-src). `connect-src`/CORS 무관.
+- `beacon` = `<script src=...js>`(script-src) 또는 `new Image().src=/api/v1/collect.json?envelope=`(img-src). `connect-src`/CORS 무관.
 
 ## 7. 동기화 — 서버 허브 (그들의 검증된 패턴)
-- **쿠키 = cursor + 요약**(작음). **localStorage = `site_id`별 JSON array**(본체).
-- `sync` 커맨드: cursor(>1h)→서버가 그 사이 delta 반환→localStorage 누적·cursor 갱신. 서버=정본, 클라=캐시. 충돌 없음.
+- **cursor = localStorage `arachne_cursor`**(마지막 델타의 `received_at`). **본체 = localStorage `arachne_site_<site_id>` JSON array**. (쿠키는 쓰지 않는다.)
+- `sync` 커맨드: `GET /api/v1/sync.js?op=&target=<location.hostname>&since=<cursor>&cb=`(JSONP) → 서버가 그 사이트(별칭 포함)의 delta 반환 → localStorage 누적·cursor 갱신. `target` 필수(`specs/08 §7`, `specs/20`). 서버=정본, 클라=캐시. 충돌 없음.
 
 ## 8. 인터프리터 보안 가드 (★ 전수 리뷰 반영 — 신뢰 경계 하드닝)
 

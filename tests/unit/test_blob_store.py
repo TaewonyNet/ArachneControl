@@ -93,3 +93,26 @@ def test_add_chunk_rejects_oversized_result_GT_blob_store() -> None:
     parts = _chunks(oversized, 2)
     assert store.add_chunk("op_a", "up6", 0, 2, "application/octet-stream", parts[0]) is None
     assert store.add_chunk("op_a", "up6", 1, 2, "application/octet-stream", parts[1]) is None
+
+
+def test_chunk_upload_rejects_oversize_and_duplicates_GT_blob_store(monkeypatch):
+    """무인증 청크 업로드가 재조립 전 메모리를 무한히 쌓지 못한다."""
+    from arachne.adapters import blob_store as bs
+
+    monkeypatch.setattr(bs, "MAX_B64_CHARS", 8)
+    store = bs.BlobStore()
+    assert store.add_chunk("op", "u1", 0, 3, "image/png", "AAAA") is None
+    assert store.add_chunk("op", "u1", 0, 3, "image/png", "AAAA") is None  # 중복 idx 무시
+    assert store._pending["u1"].size == 4
+    assert store.add_chunk("op", "u1", 1, 3, "image/png", "AAAAAAAA") is None  # 상한 초과
+    assert store._pending["u1"].size == 4
+
+
+def test_pending_upload_count_capped_GT_blob_store(monkeypatch):
+    from arachne.adapters import blob_store as bs
+
+    monkeypatch.setattr(bs, "MAX_PENDING_UPLOADS", 2)
+    store = bs.BlobStore()
+    for i in range(5):
+        store.add_chunk("op", f"u{i}", 0, 2, "image/png", "AAAA")
+    assert len(store._pending) == 2

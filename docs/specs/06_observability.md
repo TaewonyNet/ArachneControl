@@ -24,9 +24,11 @@
 ## `/status` 응답 (관측성 노출)
 ```json
 {"published": N, "received": N, "stored": N, "errors": N, "queue_dropped": N, "rate_limited": N,
- "version": "<VERSION 파일>", "base_url": "<터널/공개 URL|null>", "tunnel_mode": "<상태>"}
+ "version": "<VERSION 파일>", "base_url": "<터널/공개 URL|null>", "tunnel_mode": "<상태>",
+ "ui_enabled": true}
 ```
-- `version`은 **`VERSION` 파일을 읽어** 반환(하드코딩 금지, D2/A4). 읽기 헬퍼 `_read_version()` 1곳.
+- `version`은 **`VERSION` 파일을 읽어** 반환(하드코딩 금지, D2/A4). 읽기 헬퍼는 `arachne/__init__.py:_detect_version()` 1곳(→ `__version__`) — 설치본(wheel)엔 `VERSION`이 없어 패키지 메타데이터로 폴백, 둘 다 없으면 `unknown`.
+- `ui_enabled`는 `settings.ENABLE_UI`(`specs/05`).
 - 동시성: `TelemetryTracker`는 `threading.Lock`으로 보호(현 구현 유지).
 
 ## `/metrics` (v1.2.0, ★ P2 export 로드맵 1차 해소)
@@ -46,7 +48,7 @@ Prometheus 텍스트 노출 형식(exposition format v0.0.4)으로 재노출한�
 > 기동·테스트·스모크 등 **실행 명령은 매뉴얼 단일 출처** → `docs/95_MANUAL.md`. 여기선 관측 관점만.
 - 기동 후 `GET /health` 200 확인(명령은 매뉴얼 §4). WebUI 로그/상태는 `/ui` ④ 로그 확인·`/admin/logs`.
 - 상태 점검: `GET /status`의 `received==stored`(처리 적체 0), `errors==0`.
-- 적체/오류 시: 로그에서 `errors` 컨텍스트(task_id) 추적 → 해당 stage 상태(`GET /collect/{id}`) 확인.
+- 적체/오류 시: 로그에서 `errors` 컨텍스트(task_id) 추적 → 해당 stage 상태(`GET /api/v1/collect/{task_id}`) 확인.
 - 미적재(received에 멈춤): 재시작 시 **기동 자동 복구**(로그 "기동 복구: received N건 → stored")로 해소됨. 그래도 남으면 워커 생존(로그 "worker started")·단일 프로세스 확인 후 `POST /admin/reprocess`. `queue_dropped > 0`이면 큐 적체(maxsize)이므로 발행 속도/워커 처리량 점검.
 
 ## 관측성 export 로드맵 (P2 — 서비스 운용)
@@ -68,6 +70,6 @@ Prometheus 텍스트 노출 형식(exposition format v0.0.4)으로 재노출한�
 - ❌ 인메모리 카운터를 영속 지표로 오인(재시작 소실 — export 백엔드가 누적 소유).
 
 ## Golden Test 매핑
-- **GT-status**: 발행/수집/적재 후 `/status` 카운터가 의미대로 증가, `version`이 VERSION 파일과 일치.
+- **GT-status** *(미등록 — `scripts/units.json`·테스트에 라벨 없음)*: 발행/수집/적재 후 `/status` 카운터가 의미대로 증가, `version`이 VERSION 파일과 일치.
 - **GT-metrics**: `tests/integration/test_metrics.py` — `/metrics`가 카운터 6종+build_info를 노출하고,
   collect 후 `arachne_received_total`이 실제 증가(`/status`와 같은 소스임을 실증).

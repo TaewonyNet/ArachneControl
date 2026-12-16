@@ -21,6 +21,10 @@ from typing import NamedTuple
 
 BLOB_TTL_SECONDS = 600.0          # 10분 — 즉시 소비 용도, 장기 보관 불필요
 MAX_BLOB_BYTES = 15 * 1024 * 1024  # 15MB — 텔레그램 sendPhoto 상한(10MB)에 여유
+# 업로드 엔드포인트는 무인증 공개다 — 재조립 전 메모리가 무한히 쌓이지 않게 상한을 둔다.
+MAX_B64_CHARS = MAX_BLOB_BYTES * 4 // 3 + 4       # 블롭 1개의 base64 최대 길이
+MAX_PENDING_UPLOADS = 64                           # 동시 미완 청크 업로드 수
+MAX_TOTAL_BYTES = 256 * 1024 * 1024                # 보관 중 블롭+미완 청크 합계
 
 
 class _Blob(NamedTuple):
@@ -31,13 +35,14 @@ class _Blob(NamedTuple):
 
 
 class _PendingUpload:
-    __slots__ = ("op", "total", "content_type", "chunks", "created_at")
+    __slots__ = ("op", "total", "content_type", "chunks", "created_at", "size")
 
     def __init__(self, op: str, total: int, content_type: str) -> None:
         self.op = op
         self.total = total
         self.content_type = content_type
         self.chunks: dict[int, str] = {}
+        self.size = 0
         self.created_at = datetime.now(timezone.utc)
 
 
@@ -49,10 +54,16 @@ class BlobStore:
         self._blobs: dict[str, _Blob] = {}
         self._pending: dict[str, _PendingUpload] = {}
 
-    def put(self, op: str, data: bytes, content_type: str) -> str:
+    def _used_bytes(self) -> int:
+        return sum(len(b.data) for b in self._blobs.values()) + sum(p.size for p in self._pending.values())
+
+    def put(self, op: str, data: bytes, content_type: str) -> str | None:
+        """저장 후 blob_id 반환. 전체 보관 용량(MAX_TOTAL_BYTES)을 넘으면 None."""
         blob_id = "blob_" + secrets.token_hex(12)
         with self._lock:
             self._evict_stale()
+            if self._used_bytes() + len(data) > MAX_TOTAL_BYTES:
+                return None
             self._blobs[blob_id] = _Blob(
                 data=data, content_type=content_type, op=op,
                 created_at=datetime.now(timezone.utc),
@@ -80,6 +91,8 @@ class BlobStore:
             self._evict_stale()
             p = self._pending.get(upload_id)
             if p is None:
+                if len(self._pending) >= MAX_PENDING_UPLOADS:
+                    return None
                 p = _PendingUpload(op=op, total=total, content_type=content_type)
                 self._pending[upload_id] = p
             # idx는 최초 등록 시의 p.total(요청마다 total이 달라도 무시하고 고정) 기준으로
@@ -88,7 +101,12 @@ class BlobStore:
             # 재조립 시 range(p.total) 순회 중 KeyError로 크래시할 수 있었다(실측 재현).
             if p.op != op or not (0 <= idx < p.total) or len(p.chunks) >= p.total:
                 return None
+            if idx in p.chunks or p.size + len(data_b64) > MAX_B64_CHARS:
+                return None  # 중복 조각·용량 초과는 버린다(메모리 상한)
+            if self._used_bytes() + len(data_b64) > MAX_TOTAL_BYTES:
+                return None
             p.chunks[idx] = data_b64
+            p.size += len(data_b64)
             if len(p.chunks) < p.total:
                 return None
             ordered = "".join(p.chunks[i] for i in range(p.total))
