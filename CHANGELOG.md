@@ -7,6 +7,16 @@
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-17
+
+### Fixed
+- Windows 콘솔(cp1252)에서 `arachne info` 가 한글을 출력하다 `UnicodeEncodeError` 로 죽던 것 → CLI 가 시작할 때
+  표준 출력·오류를 UTF-8(`errors="replace"`)로 다시 설정. v1.4.0 을 Windows 에 설치했다면 이 버전으로 올린다.
+
+### CI
+- `astral-sh/setup-uv` 를 실제 릴리스 태그(v10.4.2)로 고정, gate 러너를 `ubuntu-24.04` 로 고정(Playwright 크로미움 지원).
+- 설치 스모크 스크립트도 Windows 에서 UTF-8 로 출력.
+
 ## [1.4.0] - 2026-12-16
 
 ### Fixed — 실사용 QA(UI·MCP·iframe)에서 나온 것
@@ -325,6 +335,7 @@
 - 완료 게이트 `scripts/verify.py`(pytest·ruff·mypy·bun·보안 AST). 라이선스 MIT.
 - 1차 목표는 내부·소규모 단일 노드. 단일 프로세스(인메모리 세션/큐) 한계는 의도된 경계이며 수평 확장은 인터페이스 교체로(`docs/specs/19_deployment_scaling.md`).
 
+[1.4.1]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.4.1
 [1.4.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.4.0
 [1.3.0]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.3.0
 [1.2.1]: https://github.com/TaewonyNet/ArachneControl/releases/tag/v1.2.1

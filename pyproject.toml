@@ -13,7 +13,8 @@ name = "arachne"
 # 1.4.0 = 한 줄 설치(CLI·MCP 등록)·튜토리얼(샘플 상점·상세)·관리 UI 분리(ENABLE_UI, tsc 빌드,
 #         Pydantic→TS 타입)·서버 전체 재생(/agent/replay)·추출 저장·CSV/JSON 내보내기·
 #         MCP 허용 목록 설정(MCP_HOST_ALLOWLIST)·보안 보강·테스트 표준(크기 마커·xdist).
-version = "1.4.0"
+# 1.4.1 = Windows 콘솔(cp1252)에서 arachne info 한글 출력 크래시 수정, CI 고정(uv·러너).
+version = "1.4.1"
 description = "Browser-session based dynamic control data collection system"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -40,7 +40,7 @@ import urllib.request
 from pathlib import Path
 
 REPO = "https://github.com/TaewonyNet/ArachneControl"
-DEFAULT_REF = "v1.4.0"   # 릴리스 태그에 고정(검증된 버전). 최신 개발본은 --ref main
+DEFAULT_REF = "v1.4.1"   # 릴리스 태그에 고정(검증된 버전). 최신 개발본은 --ref main
 PACKAGE = "arachne"
 MCP_NAME = "arachne"
 DEFAULT_PORT = 8000

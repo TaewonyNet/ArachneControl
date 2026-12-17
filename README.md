@@ -117,7 +117,7 @@ MCP(`/mcp/`, 토큰 필요)가 함께 뜬다.
 
 | 하고 싶은 것 | 명령 (`setup` 자리에) |
 |---|---|
-| 다른 버전 설치(기본은 릴리스 태그 `v1.4.0`) | `setup --ref <태그·커밋>` — 최신 개발본은 `--ref main` |
+| 다른 버전 설치(기본은 릴리스 태그 `v1.4.1`) | `setup --ref <태그·커밋>` — 최신 개발본은 `--ref main` |
 | MCP 없이 프로그램만 | `setup --no-mcp` |
 | Claude Code 말고 다른 MCP 클라이언트 | `setup --no-claude` (설정 JSON 예시 출력) |
 | 이미 떠 있는 팀 서버를 MCP 로만 등록 | `mcp --server https://arachne.example.org` (토큰은 화면 입력) |
